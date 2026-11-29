@@ -1631,7 +1631,7 @@ final class SpecTables
                 ],
                 'status' => [
                     'type' => 'string',
-                    'enum' => ['connecting', 'active', 'error', 'deactivating', 'inactive'],
+                    'enum' => ['connecting', 'active', 'connected', 'error', 'deactivating', 'inactive'],
                 ],
                 'limit' => [
                     'type' => 'integer',
@@ -1867,7 +1867,7 @@ final class SpecTables
                 ],
                 'status' => [
                     'type' => 'string',
-                    'enum' => ['connecting', 'active', 'error', 'deactivating', 'inactive'],
+                    'enum' => ['connecting', 'active', 'connected', 'error', 'deactivating', 'inactive'],
                 ],
                 'type' => [
                     'type' => 'string',
