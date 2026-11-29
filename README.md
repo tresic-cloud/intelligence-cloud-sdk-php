@@ -7,7 +7,7 @@ PHP client for the Intelligence Cloud partner API (`https://app.intelligence.clo
 - **Conversation intelligence** with frontline credentials (a frontline user login): calls,
   transcripts, recordings, alerts, tasks, insights, and the After Call webhook.
 
-Version 0.1.0. PHP 8.2 or later, Composer, Guzzle 7. The API reference is at
+Version 0.1.1. PHP 8.2 or later, Composer, Guzzle 7. The API reference is at
 https://docs.intelligence.cloud/reference.html and the contract is
 https://docs.intelligence.cloud/openapi.yaml.
 
@@ -36,7 +36,7 @@ repository:
 ```bash
 unzip php.zip -d vendor-src
 composer config repositories.intelligence-cloud path vendor-src/php
-composer require intelligence-cloud/sdk:0.1.0
+composer require intelligence-cloud/sdk:0.1.1
 ```
 
 Required extensions: `json`, plus what Guzzle needs (`curl` recommended).

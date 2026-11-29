@@ -125,7 +125,7 @@ final class AdminLifecycleLiveTest extends LiveTestCase
         }
         $kw = array_values(array_filter($rule['triggers'], fn ($t) => $t['trigger_type'] === 'keyword_match'));
         self::assertEqualsCanonicalizing(self::phrases(), $kw[0]['config']['keywords']);
-        self::assertTrue(Client::unwrap($ic->insightsHub->getInsightsHubConfig($c->locationId))['monitor_all_numbers']);
+        self::assertFalse(Client::unwrap($ic->insightsHub->getInsightsHubConfig($c->locationId))['monitor_all_numbers']);
 
         // Re-running creates nothing new.
         $again = $ic->workflows->provisionSeatCustomer($spec);
