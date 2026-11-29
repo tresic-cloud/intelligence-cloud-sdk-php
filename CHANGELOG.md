@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.2.0 (2026-11-29)
+
+Two new layers. `$ic->accounts` replaces `$ic->workflows`; `$ic->conversations` is new. Every generated resource method and every `$ic->intelligence` helper keeps its name and behaviour.
+
+- **Account layer, `$ic->accounts`** (administrator login): create and maintain a customer on Base User and Base Manager licenses. A customer is a company with teams and a `<Company> - Management` location. Each team gets its own connector, five groups (Customer Threats, Upset Customers, Low Sentiment Calls, Insights Hub Access, Insights Hub Weekly Reports) and three alerts (Customer Threat, Upset Customer, Low Sentiment), each routed to its group. Management gets its own connector, which captures the managers' own lines, and the weekly reports group; it has no alerts. Helpers: `createCustomer`, `getCustomer`, `addTeam`, `setAlerts`, `setConnector`, `addBaseUser`, `addBaseManager`, `addIntegrationUser`, `changeLicense`, `moveUser`, `changeLine`, `removeUser`, `activateAlerts`, `sendInvitations`, `listMembers`, `licenseReport`, `syncLines`, `offboardCustomer`. Specs and results are read-only objects in `IntelligenceCloud\Accounts`.
+- Every account helper finds what exists before it writes: a second run with the same input writes nothing. A helper that stops part-way throws `AccountError` with the step, the result so far and the cause. A helper that takes a `Customer` re-reads the layout from its company id, so a `Customer` you hold is never out of date.
+- A customer can be created without the phrase lists: Low Sentiment and every group are created, `Customer::$pending` lists the two phrase alerts, and `setAlerts` creates them when the lists arrive. `AlertSettings` sets the phrases and the sentiment level of each alert; `null` keeps what is there. Alerts are created switched off; `activateAlerts` switches them on for teams with a Base Manager in each alert group.
+- Alert email is off for every person the helpers create, managers included (0.1.x switched it on for managers). Insights Hub "monitor all numbers" stays off.
+- `new ConnectorSpec($type, $config, name: null, timeout: 600)` takes any connector type the API accepts with that type's own settings; `ConnectorSpec::netsapiens($apiUrl, $domain, $apiKey)` is the shortcut for the documented one. Values whose names contain key, secret, token, password, passwd, pwd, credential or auth, at any depth, are hidden in `var_dump`, `print_r`, `var_export`, `json_encode`, string casts, `serialize` and exception messages and traces; a spec cannot be restored from its serialized form. Request bodies and the settings arguments are marked `#[\SensitiveParameter]`, and the SDK sends request bodies as streams, so a failed request keeps the key out of the exception trace. `addTeam` requires a connector; `setConnector` attaches one to a customer created without it.
+- **Conversation layer, `$ic->conversations`** (the person's own login): `me`, `teams`, `calls`, `brief`, `transcript`, `recordingLink`, `callerHistory`, `openTasks`, `alerts`, `alert`, `teamView`, `topics`, `reference`, `parseFirstAlertEvent`. Caller numbers are masked to their last four digits (also inside names) unless the client is created with `maskNumbers: false`. Windows are at most 31 days and lists at most 200 (`callerHistory` 50), checked before any request. "Today" and `day:` are worked out per date in PHP's default time zone. The debug and string forms of a `CallBrief` or `AlertBrief` show only its id and time.
+- `CallBrief::$link`, `AlertBrief::$link` and `reference()` give the call or alert page in the app. `new Client(appUrl: ...)` sets the app address (https only; default `https://app.intelligence.cloud`).
+- A connector that does not become active stops `createCustomer`, `addTeam` and `setConnector` with `AccountError` (step `"connectors"`, cause `ConnectorTimeoutError` or `ConnectorError`) once everything else is built; run again to finish. A connector that reports `connected` is running, like `active`.
+- `addBaseUser`, `addBaseManager` and `addIntegrationUser` refuse a person already set up with another license; `changeLicense` converts. `changeLicense` and `moveUser` continue from where an earlier run stopped.
+- `Webhooks::parseFirstAlertEvent` and `FirstAlertEvent` parse the First Alert webhook, beside `parseAfterCallEvent`.
+- New errors: `AccountError` and `WrongLoginError` (an account helper with a user login, or a conversation helper with an administrator login). `InvalidRequestError` is the name of the error for input refused before any request; `FilterError` stays as an alias of the same class, so existing `catch (FilterError $e)` blocks keep working.
+- Spec tables regenerated: connector status `connected` is accepted as a filter.
+- Examples: `examples/create_customer.php` replaces the provisioning example, `examples/manage_people.php` replaces the manage-users example, and `examples/my_day.php` shows the conversation layer.
+
+Removed in 0.2.0, with no aliases:
+
+| 0.1.x | 0.2.0 |
+|---|---|
+| `$ic->workflows` (the `Workflows` class) | `$ic->accounts` |
+| the 0.1.x provisioning helper and its spec and result types | `createCustomer`, `CustomerSpec`, `Customer` |
+| `new ConnectorSpec($apiUrl, $domain, $apiKey)` | `ConnectorSpec::netsapiens($apiUrl, $domain, $apiKey)`, or `new ConnectorSpec($type, $config)` |
+| `threatPhrases` | `alerts` (`AlertSettings`: phrases and sentiment level per alert) |
+| the 0.1.x customer read-back helper | `getCustomer` |
+| `addFrontlineUser` | `addBaseUser` |
+| `addManager` | `addBaseManager` (own line now captured at Management; alert email now off) |
+| the 0.1.x alert activation helper | `activateAlerts` |
+| `changeUserExtension` | `changeLine` |
+| `listFrontlineUsers`, `listManagers`, `listIntegrationUsers` | `listMembers(license: ...)` |
+| `syncNumbers` | `syncLines` |
+| the 0.1.x user result type, `UserSpec`, `LocationSpec`, the 0.1.x defaults class | `Member`, `PersonSpec`, `TeamSpec`; defaults are internal |
+| "Manager Alerts" group, two rules | Three groups and three rules per team |
+
+A customer built with 0.1.x is not converted automatically: `getCustomer` lists what its layout is missing in `Customer::$pending`.
+
 ## 0.1.1 (2026-11-29)
 
 - Insights Hub "monitor all numbers" is never switched on. `provisionSeatCustomer` used to set `monitor_all_numbers` to true; it now leaves it off and switches it off where an earlier run switched it on. Insights Hub covers the lines listed for the location, which `addFrontlineUser` already adds. Re-run `provisionSeatCustomer` for customers set up with 0.1.0.

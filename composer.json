@@ -1,6 +1,6 @@
 {
     "name": "intelligence-cloud/sdk",
-    "description": "PHP SDK for the Intelligence Cloud partner API: customer lifecycle and conversation intelligence.",
+    "description": "PHP SDK for the Intelligence Cloud partner API: customer accounts and conversation intelligence.",
     "type": "library",
     "license": "proprietary",
     "homepage": "https://docs.intelligence.cloud",
