@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace IntelligenceCloud\Tests\Live;
 
+use IntelligenceCloud\Client;
+use IntelligenceCloud\Conversations\AlertBrief;
+use IntelligenceCloud\Conversations\CallBrief;
+use IntelligenceCloud\Conversations\TaskBrief;
+use IntelligenceCloud\Exception\ApiError;
 use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Exception\FrontlineRequiredError;
 
@@ -138,5 +143,189 @@ final class FrontlineLiveTest extends LiveTestCase
     {
         $this->expectException(InvalidRequestError::class);
         self::frontline()->calls->listCalls(['call_type' => 'inbound']);
+    }
+
+    // ------------------------------------------------------------ conversation layer on the login's own data
+    //
+    // This runs against a real customer's data. It never prints, logs or writes a value, and every
+    // assertion is a boolean with a fixed label, so a failure reports the label and no call content.
+
+    private const APP = 'https://app.intelligence.cloud';
+
+    /** No run of five or more digits is left in a name or number field. */
+    private static function masked(?string ...$values): bool
+    {
+        foreach ($values as $v) {
+            if ($v !== null && preg_match('/\p{Nd}{5,}/u', $v) === 1) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static function briefOk(mixed $b): void
+    {
+        self::assertTrue($b instanceof CallBrief && $b->id !== '', 'brief is a CallBrief with an id');
+        self::assertTrue(self::masked($b->callerNumber, $b->calleeNumber, $b->callerName, $b->calleeName), 'brief has no unmasked long digit run');
+        self::assertTrue($b->link === self::APP . '/after-call-copilot/calls/' . rawurlencode($b->id), 'brief link is the app page');
+        self::assertTrue(str_starts_with((string) $b, 'CallBrief(id=') && ($b->summary === null || !str_contains((string) $b, $b->summary)), 'brief string form shows no content');
+        foreach ([...$b->keyPoints, ...$b->topics, ...$b->alerts] as $x) {
+            self::assertTrue(is_string($x), 'brief text lists hold strings');
+        }
+        foreach ($b->tasks as $t) {
+            self::assertTrue($t instanceof TaskBrief, 'brief tasks are TaskBriefs');
+        }
+    }
+
+    private static function alertOk(mixed $a): void
+    {
+        self::assertTrue($a instanceof AlertBrief && $a->id !== '', 'alert is an AlertBrief with an id');
+        self::assertTrue(self::masked($a->callerNumber, $a->calleeNumber, $a->callerName, $a->calleeName), 'alert has no unmasked long digit run');
+        self::assertTrue($a->link === self::APP . '/first-alert-copilot/alerts/' . rawurlencode($a->id), 'alert link is the app page');
+        foreach ([...$a->alerts, ...$a->topics] as $x) {
+            self::assertTrue(is_string($x), 'alert text lists hold strings');
+        }
+        self::assertTrue($a->holder === null, 'alert holder is not published');
+    }
+
+    /**
+     * Every conversation helper against the login's own data. Compares types, counts, masking and
+     * links only. Returns false when the login has no calls in the last 7 days.
+     */
+    public static function conversationLayerChecks(Client $ic): bool
+    {
+        $conv = $ic->conversations;
+        $now = new \DateTimeImmutable('now');
+        $ago = static fn (int $days): \DateTimeImmutable => $now->modify("-{$days} days");
+        $teams = $conv->teams();
+        $me = $conv->me();
+        self::assertTrue($me->userId !== '' && $me->lines === null, 'me has an id and no readable lines');
+        foreach ($teams as $t) {
+            self::assertTrue($t->locationId !== '' && $t->name !== '', 'team has an id and a name');
+        }
+
+        $briefs = $conv->calls(since: $ago(7), limit: 10);
+        self::assertTrue(count($briefs) <= 10, 'calls respects the limit');
+        foreach ($briefs as $b) {
+            self::assertTrue($b instanceof CallBrief, 'calls returns CallBriefs');
+            self::briefOk($b);
+            self::assertTrue($b->keyPoints === [] && $b->tasks === [], 'list results carry the summary fields only');
+        }
+        if ($briefs === []) {
+            return false;
+        }
+        $whens = array_map(static fn (CallBrief $b) => $b->when->getTimestamp(), array_values(array_filter($briefs, static fn (CallBrief $b) => $b->when !== null)));
+        $sorted = $whens;
+        rsort($sorted);
+        self::assertTrue($whens === $sorted, 'calls are newest first');
+
+        $first = $conv->brief($briefs[0]->id);
+        self::briefOk($first);
+        self::assertTrue($first->id === $briefs[0]->id, 'brief is the call asked for');
+        $ref = $conv->reference($first);
+        self::assertTrue($ref->kind === 'call' && $ref->id === $first->id && $ref->link === $first->link, 'call reference carries the id and link');
+        $transcript = $conv->transcript($first->id);
+        foreach ($transcript as $seg) {
+            self::assertTrue(is_array($seg) && array_diff(array_keys($seg), ['time', 'speaker', 'name', 'text']) === [], 'transcript segments carry only the published fields');
+        }
+        $link = $conv->recordingLink($first->id);
+        self::assertTrue($link === null || (str_starts_with($link->url, 'https://')
+            && !str_contains(print_r($link, true), $link->url) && !str_contains(var_export($link, true), $link->url)), 'recording link is https and not printed');
+
+        // caller history needs a full number: read one with the lower-level helper and keep it in memory only
+        $raw = $ic->intelligence->searchCalls(dateFrom: $ago(7), limit: 10)->items;
+        $number = null;
+        foreach ($raw as $row) {
+            if (preg_match('/\p{Nd}{5,}/u', (string) ($row['caller_number'] ?? '')) === 1) {
+                $number = $row['caller_number'];
+                break;
+            }
+        }
+        if ($number !== null) {
+            $history = $conv->callerHistory($number, limit: 3);
+            self::assertTrue(count($history) <= 3, 'caller history respects the limit');
+            foreach ($history as $b) {
+                self::briefOk($b);
+            }
+        }
+        unset($number, $raw);
+
+        $alerts = $conv->alerts(since: $ago(14), limit: 10);
+        self::assertTrue(count($alerts) <= 10, 'alerts respects the limit');
+        foreach ($alerts as $a) {
+            self::alertOk($a);
+        }
+        if ($alerts !== []) {
+            $one = $conv->alert($alerts[0]->id);
+            self::assertTrue($one !== null && $one->id === $alerts[0]->id, 'alert is the alert asked for');
+            self::alertOk($one);
+            if ($one->call !== null) {
+                self::briefOk($one->call);
+            }
+            $ref = $conv->reference($one);
+            self::assertTrue($ref->kind === 'alert' && $ref->id === $one->id && $ref->link === $one->link, 'alert reference carries the id and link');
+        }
+        $refused = false;
+        try {
+            $conv->alerts(status: 'open'); // the API has no status filter
+        } catch (InvalidRequestError) {
+            $refused = true;
+        }
+        self::assertTrue($refused, 'alerts refuses a status');
+
+        $tasks = $conv->openTasks();
+        self::assertTrue(count($tasks) <= 200, 'open tasks respects the cap');
+        foreach ($tasks as $t) {
+            self::assertTrue($t instanceof TaskBrief && $t->id !== '', 'open tasks are TaskBriefs with an id');
+        }
+
+        if ($teams !== []) {
+            $view = $conv->teamView($teams[0], since: $ago(2));
+            self::assertTrue($view->team === $teams[0]->locationId, 'team view is the team asked for');
+            foreach ($view->counts as $v) {
+                self::assertTrue(is_int($v), 'team view counts are integers');
+            }
+            foreach ($view->briefs as $b) {
+                self::briefOk($b);
+            }
+            foreach ($view->alerts as $a) {
+                self::alertOk($a);
+            }
+        }
+
+        try {
+            $topics = $conv->topics(since: $ago(7));
+            foreach ($topics->calls as $v) {
+                self::assertTrue(is_int($v), 'topic call counts are integers');
+            }
+            foreach ($topics->topics as $t) {
+                self::assertTrue(isset($t['name'], $t['call_count']), 'topics carry a name and a count');
+            }
+        } catch (ApiError $e) { // the login has no Insights Hub access
+            self::assertTrue(in_array($e->status, [403, 404], true), 'topics without access answers 403 or 404');
+        }
+
+        $bad = [
+            fn () => $conv->calls(since: $ago(40)),
+            fn () => $conv->calls(limit: 201),
+            fn () => $conv->calls(day: $now->format('Y-m-d'), since: $now),
+        ];
+        foreach ($bad as $call) {
+            $refused = false;
+            try {
+                $call();
+            } catch (InvalidRequestError) {
+                $refused = true;
+            }
+            self::assertTrue($refused, 'calls refuses a window over 31 days, a limit over 200, and day with since');
+        }
+        return true;
+    }
+
+    public function testConversationLayerOnRealData(): void
+    {
+        if (!self::conversationLayerChecks(self::frontline())) {
+            self::markTestIncomplete('No calls in the last 7 days for this login.');
+        }
     }
 }

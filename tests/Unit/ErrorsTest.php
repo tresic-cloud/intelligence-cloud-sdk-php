@@ -48,4 +48,15 @@ final class ErrorsTest extends TestCase
         self::assertTrue($c->maskNumbers);
         self::assertSame('https://portal.example.com', (new Client(email: 'a@example.com', password: 'pw', appUrl: 'https://portal.example.com/'))->appUrl);
     }
+
+    public function testARecordingLinkShowsItsUrlOnlyThroughTheProperty(): void
+    {
+        $l = new \IntelligenceCloud\Intelligence\RecordingLink('https://media.example.com/rec?sig=test-secret-sig', new \DateTimeImmutable('2026-11-02T18:41:07Z'));
+        self::assertSame('https://media.example.com/rec?sig=test-secret-sig', $l->url);
+        ob_start();
+        var_dump($l);
+        $text = ob_get_clean() . print_r($l, true) . var_export($l, true) . json_encode($l) . serialize($l);
+        self::assertStringNotContainsString('test-secret-sig', $text);
+        self::assertTrue(isset($l->url));
+    }
 }
