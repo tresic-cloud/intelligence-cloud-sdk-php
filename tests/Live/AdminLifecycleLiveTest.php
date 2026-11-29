@@ -134,7 +134,8 @@ final class AdminLifecycleLiveTest extends LiveTestCase
         self::$customer = $c;
         $team = $c->teams[0];
         self::assertNotNull($team->connectorId);
-        self::assertSame(self::expectConnector(), $team->connectorStatus);
+        // a running connector reports active or connected
+        self::assertContains($team->connectorStatus, self::expectConnector() === 'active' ? ['active', 'connected'] : ['error']);
         if (self::expectConnector() === 'error') {
             self::assertSame('invalid_permissions', $team->connectorStateReason);
         }
