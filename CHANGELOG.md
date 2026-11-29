@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (2026-11-29)
+
+- Insights Hub "monitor all numbers" is never switched on. `provisionSeatCustomer` used to set `monitor_all_numbers` to true; it now leaves it off and switches it off where an earlier run switched it on. Insights Hub covers the lines listed for the location, which `addFrontlineUser` already adds. Re-run `provisionSeatCustomer` for customers set up with 0.1.0.
+
 ## 0.1.0
 
 ### 2026-11-18 (Base Intelligence Seat manager lines)

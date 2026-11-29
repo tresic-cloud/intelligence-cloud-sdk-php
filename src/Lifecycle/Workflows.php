@@ -152,7 +152,7 @@ final class Workflows
             $this->ensureConnector($locationId, $spec, $result);
         }
 
-        // 7. Insights Hub: group access + every call at the location
+        // 7. Insights Hub: group access; only the listed lines are covered ("monitor all numbers" stays off)
         $setup = Client::unwrap($c->insightsHub->getInsightsHubSetup($locationId)) ?? [];
         $access = $setup['group_access'] ?? [];
         if (!in_array($result->insightsHubGroupId, $access, true)) {
@@ -163,8 +163,8 @@ final class Workflows
             }
         }
         $cfg = Client::unwrap($c->insightsHub->getInsightsHubConfig($locationId)) ?? [];
-        if (empty($cfg['monitor_all_numbers'])) {
-            $c->insightsHub->updateInsightsHubConfig($locationId, ['monitor_all_numbers' => true]);
+        if (!empty($cfg['monitor_all_numbers'])) {
+            $c->insightsHub->updateInsightsHubConfig($locationId, ['monitor_all_numbers' => false]);
         }
 
         // 8. SSO domain claim (optional): the customer publishes the TXT record, then verify

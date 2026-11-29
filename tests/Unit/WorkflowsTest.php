@@ -77,10 +77,18 @@ final class WorkflowsTest extends TestCase
         self::assertSame([['id' => $c->managerAlertsGroupId]], $threat['groups']);
         self::assertSame(['operator' => 'lt', 'threshold' => -40], $s->rules[$c->upsetCustomerRuleId]['triggers'][0]['config']);
         self::assertSame([$c->insightsHubGroupId], $s->ihSetup[$c->locationId]['group_access']);
-        self::assertTrue($s->ihAll[$c->locationId]);
+        self::assertFalse($s->ihAll[$c->locationId] ?? false); // "monitor all numbers" stays off
 
         // rules are created switched off and not switched on here (addManager / activateSeatAlerts do that)
         self::assertNotContains('PATCH /locations/{id}/first-alert/rules/{id}', self::norm($s->writes()));
+    }
+
+    public function testRerunSwitchesMonitorAllOff(): void
+    {
+        [$s, $ic, $first] = $this->provisioned();
+        $s->ihAll[$first->locationId] = true; // as a 0.1.0 run left it
+        $ic->workflows->provisionSeatCustomer($this->spec());
+        self::assertFalse($s->ihAll[$first->locationId]);
     }
 
     public function testProvisionIsIdempotent(): void
