@@ -105,7 +105,7 @@ final class IntelligenceAndWebhookTest extends TestCase
     public function testWebhookUrlsMustBeHttps(): void
     {
         $ic = $this->scripted([]);
-        $this->expectException(\IntelligenceCloud\Exception\FilterError::class);
+        $this->expectException(\IntelligenceCloud\Exception\InvalidRequestError::class);
         $ic->intelligence->setAfterCallWebhook('0193b6c2-6b29-7a51-b0e4-1c8f3d5e7a02', 'http://hooks.example.com/x');
     }
 

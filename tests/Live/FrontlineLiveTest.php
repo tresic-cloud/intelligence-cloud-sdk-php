@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace IntelligenceCloud\Tests\Live;
 
-use IntelligenceCloud\Exception\FilterError;
+use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Exception\FrontlineRequiredError;
 
 /** Read-only checks with a frontline data login. Shapes and counts only. */
@@ -136,7 +136,7 @@ final class FrontlineLiveTest extends LiveTestCase
 
     public function testFiltersAreCheckedBeforeSending(): void
     {
-        $this->expectException(FilterError::class);
+        $this->expectException(InvalidRequestError::class);
         self::frontline()->calls->listCalls(['call_type' => 'inbound']);
     }
 }
