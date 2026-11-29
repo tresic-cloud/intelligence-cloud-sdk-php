@@ -8,8 +8,8 @@ namespace IntelligenceCloud\Auth;
 final class Tokens
 {
     public function __construct(
-        public readonly string $accessToken,
-        public readonly ?string $refreshToken,
+        #[\SensitiveParameter] public readonly string $accessToken,
+        #[\SensitiveParameter] public readonly ?string $refreshToken,
         public readonly int $expiresAt,
     ) {
     }

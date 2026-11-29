@@ -56,13 +56,36 @@ final class ConnectorsApi extends ConnectorsApiBase
      * @param array<string,mixed> $body name, type ("netsapiens"), config {api_url, domain, api_key}
      * @return array<string,mixed>|null
      */
-    public function createConnector(string $locationId, array $body, bool $wait = true, ?float $timeout = null): ?array
+    public function createConnector(string $locationId, #[\SensitiveParameter] array $body, bool $wait = true, ?float $timeout = null): ?array
     {
-        $res = parent::createConnector($locationId, $body);
+        // Not parent::createConnector(): that frame would show the body in a trace.
+        $res = $this->c->call('createConnector', ['locationId' => $locationId], [], $body);
         if (!$wait) {
             return $res;
         }
         return ['data' => $this->waitForStatus($locationId, (string) Client::unwrap($res)['id'], [...self::RUNNING, 'error'], $timeout)];
+    }
+
+    /**
+     * Update a connector. The body can carry the connection key: it is kept out of exception traces.
+     *
+     * @param array<string,mixed> $body
+     * @return array<string,mixed>|null
+     */
+    public function updateConnector(string $locationId, string $connectorId, #[\SensitiveParameter] array $body): ?array
+    {
+        return $this->c->call('updateConnector', ['locationId' => $locationId, 'connectorId' => $connectorId], [], $body);
+    }
+
+    /**
+     * Test a connector's settings without creating it. The body can carry the connection key: it is kept out of exception traces.
+     *
+     * @param array<string,mixed> $body
+     * @return array<string,mixed>|null
+     */
+    public function testConnector(string $locationId, #[\SensitiveParameter] array $body): ?array
+    {
+        return $this->c->call('testConnector', ['locationId' => $locationId], [], $body);
     }
 
     /** @return array<string,mixed>|null */

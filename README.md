@@ -177,12 +177,13 @@ $admin->accounts->activateAlerts($customer);   // once each team has a manager i
 - **Existing people keep their license.** `addBaseUser`, `addBaseManager` and `addIntegrationUser`
   refuse (`InvalidRequestError`, before any write) a person already set up with another license; use
   `changeLicense`.
-- **Alerts start switched off.** `activateAlerts` switches them on only for teams with at least one
-  Base Manager in each alert group, and reports the teams it skipped.
+- **Alerts start switched off.** `activateAlerts` switches them on for every team. A team does not need a manager: its alerts then show in the app only, and the result lists it.
 - **Alert email is off** for every person the helpers create, managers included. People switch it
   on in their own settings.
 - **Insights Hub "monitor all numbers" stays off.** The helpers never switch it on and switch it off
   where they find it on.
+- **Cost on a large customer.** Each helper reads the customer's layout once per call (three lists per team plus the locations), and the people of every team for the helpers that work on people. One `addBaseUser` on a 10-team customer is about 65 requests; the cost grows with the number of teams and people. Run a batch of helpers in one process, one after another.
+- **One process at a time per customer.** Every list (lines, group membership, products) is read, merged and written back, so do not run helpers for the same customer from several processes at the same time: the later write would replace the earlier one.
 - **Invitations go last.** People are created without one; it is emailed once their products,
   groups and lines are in place (`invite: false` holds it back; `sendInvitations` sends it later).
 - **Connectors.** `new ConnectorSpec($type, $config, name: null, timeout: 600)` takes the phone
@@ -210,7 +211,7 @@ $admin->accounts->activateAlerts($customer);   // once each team has a manager i
 | `moveUser($customer, $userId, $fromTeam, $toTeam)` | Moves a Base User's membership and line, or swaps one of a manager's teams; call history stays with the old team | `Member` |
 | `changeLine($customer, $userId, $old, $new)` | A Base User's line: their mapping and the team's lists (a line another Base User still holds stays listed). A manager's own line at Management only | `Member` |
 | `removeUser($customer, $userId, keepLines: false)` | Clears groups and lines, then deactivates; `notes` names teams left with no manager in an alert group (alerts are not changed) | `RemovalSummary` |
-| `activateAlerts($customer, team: null)` | Switches alerts on where each alert group has a manager. `switchedOn` (rule ids) and `skipped` (teams, with the groups that have no manager) | `AlertActivation` |
+| `activateAlerts($customer, team: null)` | Switches alerts on for every team. `switchedOn` (rule ids) and `noManager` (teams whose alert groups have no manager, so their alerts show in the app only) | `AlertActivation` |
 | `sendInvitations($customer, userIds: null)` | Sends invitations not yet sent or expired; re-sends to `userIds` | user ids |
 | `listMembers($customer, license: null, team: null)` | Everyone, with license (`base_user`, `base_manager`, `integration`, `other`), teams and lines | `list<Member>` |
 | `licenseReport($customer)` | People by license and the number of teams (Management not counted) | `LicenseReport` |

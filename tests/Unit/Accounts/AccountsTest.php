@@ -518,24 +518,26 @@ final class AccountsTest extends AccountsTestCase
         $this->invariants();
     }
 
-    public function testActivateAlertsNeedsAManagerInEachGroup(): void
+    public function testActivateAlertsDoesNotNeedAManager(): void
     {
         $customer = $this->createCustomer();
         $team = $customer->teams[0];
         $out = $this->client->accounts->activateAlerts($customer);
-        self::assertSame([], $out->switchedOn);
-        self::assertSame(self::ALERT_GROUPS, $out->skipped[0]->missing);
-        $mgr = $this->client->accounts->addBaseManager($customer, self::person(2), [$team], invite: false);
-        $this->api->removeMember($team->groups->upsetCustomers, $mgr->userId);
-        $out = $this->client->accounts->activateAlerts($customer);
-        self::assertSame(['Upset Customers'], $out->skipped[0]->missing);
-        $this->api->addMember($team->groups->upsetCustomers, $mgr->userId);
-        $out = $this->client->accounts->activateAlerts($customer);
+        // a team with no manager: its alerts go on, and it is reported
         self::assertCount(3, $out->switchedOn);
-        self::assertSame([], $out->skipped);
+        self::assertSame(self::ALERT_GROUPS, $out->noManager[0]->missing);
         foreach ($this->api->rules as $r) {
             self::assertTrue($r['enabled']);
         }
+        $mgr = $this->client->accounts->addBaseManager($customer, self::person(2), [$team], invite: false);
+        $this->api->removeMember($team->groups->upsetCustomers, $mgr->userId);
+        $out = $this->client->accounts->activateAlerts($customer);
+        self::assertSame([], $out->switchedOn);
+        self::assertSame(['Upset Customers'], $out->noManager[0]->missing);
+        $this->api->addMember($team->groups->upsetCustomers, $mgr->userId);
+        $out = $this->client->accounts->activateAlerts($customer);
+        self::assertSame([], $out->switchedOn);
+        self::assertSame([], $out->noManager);
         $start = $this->api->mark();
         self::assertSame([], $this->client->accounts->activateAlerts($customer)->switchedOn);
         $this->assertNoWritesSince($start);
@@ -788,7 +790,7 @@ final class AccountsTest extends AccountsTestCase
         // activate
         $act = $acc->activateAlerts($cust);
         self::assertCount(6, $act->switchedOn);
-        self::assertSame([], $act->skipped);
+        self::assertSame([], $act->noManager);
         foreach ($this->api->rules as $r) {
             self::assertTrue($r['enabled']);
         }

@@ -53,8 +53,11 @@ final class Conversations
         if ($number === null || $number === '') {
             return $number;
         }
-        $digits = (string) preg_replace('/\D+/', '', $number);
-        return strlen($digits) <= 4 ? $number : '***' . substr($digits, -4);
+        if (preg_match('//u', $number) !== 1) {
+            return '***'; // not valid UTF-8: show nothing of it
+        }
+        $digits = (string) preg_replace('/\P{Nd}+/u', '', $number);
+        return mb_strlen($digits) <= 4 ? $number : '***' . mb_substr($digits, -4);
     }
 
     /** A name with any phone number in it (five or more digits) shown as "***" and its last four. */
@@ -63,9 +66,12 @@ final class Conversations
         if ($name === null || $name === '') {
             return $name;
         }
-        return preg_replace_callback('/\+?\d[\d\s().-]*\d/', static function (array $m): string {
-            $digits = (string) preg_replace('/\D+/', '', $m[0]);
-            return strlen($digits) >= 5 ? '***' . substr($digits, -4) : $m[0];
+        if (preg_match('//u', $name) !== 1) {
+            return '***';
+        }
+        return preg_replace_callback('/\+?\p{Nd}[\p{Nd}\s().-]*\p{Nd}/u', static function (array $m): string {
+            $digits = (string) preg_replace('/\P{Nd}+/u', '', $m[0]);
+            return mb_strlen($digits) >= 5 ? '***' . mb_substr($digits, -4) : $m[0];
         }, $name);
     }
 

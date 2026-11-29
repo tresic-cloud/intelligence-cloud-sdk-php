@@ -1101,15 +1101,15 @@ final class Accounts
     }
 
     /**
-     * Switch the rules on for teams that have at least one Base Manager in each alert group. Teams
-     * that do not are skipped and reported.
+     * Switch the rules on for every team. A team does not need a manager: its alerts then show in the
+     * app only, and the team is listed under `noManager` with the alert groups that have none.
      */
     public function activateAlerts(Customer|string $customer, Team|string|null $team = null): AlertActivation
     {
         $this->requireAdmin();
         $cust = $this->resolve($customer);
         $on = [];
-        $skipped = [];
+        $noManager = [];
         $people = $this->index($cust);
         $managers = [];
         foreach ($people as $p) {
@@ -1117,8 +1117,8 @@ final class Accounts
                 $managers[$p->id] = true;
             }
         }
-        $run = $this->run(static function () use (&$on, &$skipped) {
-            return new AlertActivation($on, $skipped);
+        $run = $this->run(static function () use (&$on, &$noManager) {
+            return new AlertActivation($on, $noManager);
         });
         try {
             foreach ($this->teamsFor($cust, $team) as $t) {
@@ -1140,8 +1140,7 @@ final class Accounts
                     }
                 }
                 if ($missing !== []) {
-                    $skipped[] = new SkippedTeam($t->locationId, $t->name, $missing);
-                    continue;
+                    $noManager[] = new NoManagerTeam($t->locationId, $t->name, $missing);
                 }
                 foreach (self::RULES as $key => $_) {
                     $rid = $t->rule($key);
@@ -1158,7 +1157,7 @@ final class Accounts
         } catch (IntelligenceCloudError $e) {
             $this->stop($run, $e);
         }
-        return new AlertActivation($on, $skipped);
+        return new AlertActivation($on, $noManager);
     }
 
     // ================================================================== people: reading

@@ -203,7 +203,7 @@ final class AdminLifecycleLiveTest extends LiveTestCase
         self::assertTrue(Client::unwrap($ic->insightsHub->getUserInsightsHubAccess($team->locationId, $m->userId))['enabled']);
         self::assertContains($m->userId, array_map(fn ($x) => $x->userId, $ic->accounts->listMembers($c, license: 'base_manager')));
         $out = $ic->accounts->activateAlerts($c);
-        self::assertSame([], $out->skipped);
+        self::assertSame([], $out->noManager);
     }
 
     #[Depends('testAddBaseManager')]

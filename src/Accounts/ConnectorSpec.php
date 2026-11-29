@@ -38,6 +38,12 @@ final class ConnectorSpec implements \JsonSerializable, \Stringable
         if ($config !== [] && array_is_list($config)) {
             throw new InvalidRequestError('ConnectorSpec.config must be a map of setting names to values');
         }
+        try {
+            json_encode($config, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            // No previous and no value: the config can hold a connection key.
+            throw new InvalidRequestError('ConnectorSpec.config cannot be encoded as JSON (invalid UTF-8 in a value?)');
+        }
         $this->type = $type;
         $this->name = $name;
         $this->timeout = $timeout;

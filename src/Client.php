@@ -340,7 +340,7 @@ final class Client
      * Renew under the store lock. If another process already renewed (the stored access token is
      * no longer $stale), use its tokens.
      */
-    private function renew(?string $stale): Tokens
+    private function renew(#[\SensitiveParameter] ?string $stale): Tokens
     {
         return $this->tokenStore->withLock(function () use ($stale): Tokens {
             $cur = $this->tokenStore->get();
@@ -420,7 +420,7 @@ final class Client
                     ($this->sleeper)($this->backoff($attempt, null));
                     continue;
                 }
-                throw new ApiError(0, 'network_error', 'Could not reach the API.', null, 'login', $e, true);
+                throw new ApiError(0, 'network_error', 'Could not reach the API.', null, 'login', self::transportCause($e), true);
             }
             $status = $res->getStatusCode();
             if ($status === 429 && !$waited && $this->loginRateLimitWait > 0) {
@@ -451,7 +451,7 @@ final class Client
     }
 
     /** @param array<string,mixed> $body */
-    private function saveTokens(array $body): Tokens
+    private function saveTokens(#[\SensitiveParameter] array $body): Tokens
     {
         $expiresIn = (int) ($body['expires_in'] ?? 900);
         $tokens = new Tokens(
@@ -497,7 +497,13 @@ final class Client
             if ($body !== null) {
                 // A stream, not a string: a failed request keeps its options in the exception trace, and a
                 // string body there would show connection keys and other secrets.
-                $req['body'] = Utils::streamFor(json_encode($body === [] && ($options['emptyObject'] ?? false) ? new \stdClass() : $body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+                try {
+                    $json = json_encode($body === [] && ($options['emptyObject'] ?? false) ? new \stdClass() : $body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+                } catch (\JsonException) {
+                    // No previous, no value: the body can hold a connection key.
+                    throw new InvalidRequestError(sprintf('%s: the request body cannot be encoded as JSON (invalid UTF-8 in a value?).', $operationId));
+                }
+                $req['body'] = Utils::streamFor($json);
                 $req['headers']['Content-Type'] = 'application/json';
             }
             try {
@@ -508,7 +514,7 @@ final class Client
                     ($this->sleeper)($this->backoff($attempt, null));
                     continue;
                 }
-                throw new ApiError(0, 'network_error', 'Could not complete the request.', null, $operationId, $e, true);
+                throw new ApiError(0, 'network_error', 'Could not complete the request.', null, $operationId, self::transportCause($e), true);
             }
             $status = $res->getStatusCode();
             if ($status === 401 && !$renewed) {
@@ -534,6 +540,17 @@ final class Client
             }
             return [$status, $decoded];
         }
+    }
+
+    /**
+     * What an exception chain may carry from a failed transfer: the Guzzle class and its text with any
+     * query string removed. The Guzzle exception itself holds the request, and with it the body (connection
+     * keys, the password) and the Authorization header: it is never chained.
+     */
+    private static function transportCause(\Throwable $e): \RuntimeException
+    {
+        $text = (string) preg_replace('/\?\S*/', '', $e->getMessage());
+        return new \RuntimeException(sprintf('%s: %s', $e::class, $text));
     }
 
     /** @return array<string,string> */
