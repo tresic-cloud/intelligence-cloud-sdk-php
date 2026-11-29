@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace IntelligenceCloud\Internal;
 
-use IntelligenceCloud\Exception\FilterError;
+use IntelligenceCloud\Exception\InvalidRequestError;
 
 /**
  * Checks and encodes query filters against the published spec before anything is sent.
@@ -32,11 +32,11 @@ final class Query
         $out = [];
         foreach ($filters as $name => $value) {
             if (!is_string($name)) {
-                throw new FilterError(sprintf('%s: filters must be passed by name.', $operationId));
+                throw new InvalidRequestError(sprintf('%s: filters must be passed by name.', $operationId));
             }
             if (!isset($defs[$name])) {
                 $allowed = array_keys($defs);
-                throw new FilterError(sprintf(
+                throw new InvalidRequestError(sprintf(
                     '%s does not support the filter "%s". Supported: %s.',
                     $operationId,
                     $name,
@@ -50,7 +50,7 @@ final class Query
         }
         foreach ($defs as $name => $def) {
             if (!empty($def['required']) && !isset($out[$name])) {
-                throw new FilterError(sprintf('%s needs the "%s" filter.', $operationId, $name));
+                throw new InvalidRequestError(sprintf('%s needs the "%s" filter.', $operationId, $name));
             }
         }
         return $out;
@@ -70,17 +70,17 @@ final class Query
             if (is_string($value) && in_array(strtolower($value), ['true', 'false'], true)) {
                 return strtolower($value);
             }
-            throw new FilterError(sprintf('%s: "%s" must be true or false.', $op, $name));
+            throw new InvalidRequestError(sprintf('%s: "%s" must be true or false.', $op, $name));
         }
         if ($type === 'integer') {
             if (is_string($value) && preg_match('/^-?\d+$/', $value)) {
                 $value = (int) $value;
             }
             if (!is_int($value)) {
-                throw new FilterError(sprintf('%s: "%s" must be an integer.', $op, $name));
+                throw new InvalidRequestError(sprintf('%s: "%s" must be an integer.', $op, $name));
             }
             if ((isset($def['minimum']) && $value < $def['minimum']) || (isset($def['maximum']) && $value > $def['maximum'])) {
-                throw new FilterError(sprintf(
+                throw new InvalidRequestError(sprintf(
                     '%s: "%s" must be between %s and %s.',
                     $op,
                     $name,
@@ -102,23 +102,23 @@ final class Query
             if ($value === true || $value === 'true') {
                 return 'true';
             }
-            throw new FilterError(sprintf('%s: "%s" only accepts true. Leave it out otherwise.', $op, $name));
+            throw new InvalidRequestError(sprintf('%s: "%s" only accepts true. Leave it out otherwise.', $op, $name));
         }
         if (is_bool($value) || is_array($value) || is_object($value)) {
-            throw new FilterError(sprintf('%s: "%s" must be a string.', $op, $name));
+            throw new InvalidRequestError(sprintf('%s: "%s" must be a string.', $op, $name));
         }
         $value = (string) $value;
         if ($format === 'uuid') {
             if (!preg_match(self::UUID, $value)) {
-                throw new FilterError(sprintf('%s: "%s" must be a UUID.', $op, $name));
+                throw new InvalidRequestError(sprintf('%s: "%s" must be a UUID.', $op, $name));
             }
             return strtolower($value);
         }
         if (isset($def['enum']) && !in_array($value, $def['enum'], true)) {
-            throw new FilterError(sprintf('%s: "%s" must be one of: %s.', $op, $name, implode(', ', $def['enum'])));
+            throw new InvalidRequestError(sprintf('%s: "%s" must be one of: %s.', $op, $name, implode(', ', $def['enum'])));
         }
         if (isset($def['minLength']) && mb_strlen(trim($value)) < $def['minLength']) {
-            throw new FilterError(sprintf(
+            throw new InvalidRequestError(sprintf(
                 '%s: "%s" needs at least %d characters (shorter values are ignored by the API).',
                 $op,
                 $name,
@@ -135,18 +135,18 @@ final class Query
             $value = explode(',', $value);
         }
         if (!is_array($value)) {
-            throw new FilterError(sprintf('%s: "%s" must be a list.', $op, $name));
+            throw new InvalidRequestError(sprintf('%s: "%s" must be a list.', $op, $name));
         }
         $items = [];
         foreach ($value as $v) {
             if (!is_scalar($v)) {
-                throw new FilterError(sprintf('%s: "%s" values must be strings.', $op, $name));
+                throw new InvalidRequestError(sprintf('%s: "%s" values must be strings.', $op, $name));
             }
             $v = trim((string) $v);
             if ($name === 'numbers') {
                 $v = self::digits($v);
                 if ($v === '') {
-                    throw new FilterError(sprintf('%s: every "numbers" entry needs at least one digit.', $op));
+                    throw new InvalidRequestError(sprintf('%s: every "numbers" entry needs at least one digit.', $op));
                 }
                 $v = self::nanp10($v);
             }
@@ -155,7 +155,7 @@ final class Query
             }
             if (($def['itemFormat'] ?? null) === 'uuid') {
                 if (!preg_match(self::UUID, $v)) {
-                    throw new FilterError(sprintf('%s: "%s" values must be UUIDs.', $op, $name));
+                    throw new InvalidRequestError(sprintf('%s: "%s" values must be UUIDs.', $op, $name));
                 }
                 $v = strtolower($v);
             }
@@ -169,7 +169,7 @@ final class Query
             $max = min($max ?? self::MAX_NUMBERS, self::MAX_NUMBERS);
         }
         if ($max !== null && count($items) > $max) {
-            throw new FilterError(sprintf(
+            throw new InvalidRequestError(sprintf(
                 '%s: "%s" takes at most %d values per request (got %d). Split the request.',
                 $op,
                 $name,
@@ -178,7 +178,7 @@ final class Query
             ));
         }
         if ($items === []) {
-            throw new FilterError(sprintf('%s: "%s" is empty.', $op, $name));
+            throw new InvalidRequestError(sprintf('%s: "%s" is empty.', $op, $name));
         }
         return implode(',', array_map('strval', $items));
     }

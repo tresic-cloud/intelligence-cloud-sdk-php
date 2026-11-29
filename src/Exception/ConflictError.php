@@ -14,7 +14,7 @@ namespace IntelligenceCloud\Exception;
 class ConflictError extends ApiError
 {
     public const EXTENSION_CONFLICT_MESSAGE = 'Extension is already monitored at another location.';
-    /** provisionSeatCustomer found a same-named company with a different primary contact. */
+    /** createCustomer found a same-named company with a different primary contact. */
     public const COMPANY_NAME_CONFLICT = 'company_name_conflict';
 
     /** @param list<string> $extensions */

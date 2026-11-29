@@ -6,7 +6,7 @@ namespace IntelligenceCloud\Intelligence;
 
 use IntelligenceCloud\Api\Mappings;
 use IntelligenceCloud\Client;
-use IntelligenceCloud\Exception\FilterError;
+use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Exception\FrontlineRequiredError;
 use IntelligenceCloud\Internal\Query;
 use IntelligenceCloud\Internal\SpecTables;
@@ -194,7 +194,7 @@ final class Intelligence
     {
         $id = strtolower(trim($alertId));
         if (!Query::isUuid($id)) {
-            throw new FilterError('getAlert needs an alert id (UUID).');
+            throw new InvalidRequestError('getAlert needs an alert id (UUID).');
         }
         $this->requireFrontline();
         foreach ($this->c->alerts->listAlerts(['search' => $id, 'limit' => 10])->items as $a) {
@@ -389,7 +389,7 @@ final class Intelligence
     {
         $target = $url ?? $this->getFirstAlertWebhook($locationId);
         if ($target === null || $target === '') {
-            throw new FilterError('No First Alert webhook URL is set for this location.');
+            throw new InvalidRequestError('No First Alert webhook URL is set for this location.');
         }
         self::https($target);
         $d = Client::unwrap($this->c->firstAlert->testFirstAlertWebhook($locationId, ['url' => $target])) ?? [];
@@ -403,7 +403,7 @@ final class Intelligence
         ?bool $hasOpenTasks, ?bool $multiLeg, array|string|null $locationIds, ?string $companyId): array
     {
         if ($hasOpenTasks === false) {
-            throw new FilterError('has_open_tasks only filters for true. Leave it out otherwise.');
+            throw new InvalidRequestError('has_open_tasks only filters for true. Leave it out otherwise.');
         }
         return self::compact([
             'search' => self::searchTerm($phone, $text), 'date_from' => $dateFrom, 'date_to' => $dateTo, 'status' => $status,
@@ -430,7 +430,7 @@ final class Intelligence
         ?string $search, array|string|null $locationIds, mixed $todayStart, ?string $companyId): array
     {
         if ($taskId !== null && $dueOn !== null) {
-            throw new FilterError('listTasks: task_id cannot be combined with due_on.');
+            throw new InvalidRequestError('listTasks: task_id cannot be combined with due_on.');
         }
         return self::compact([
             'status' => $status, 'call_id' => $callId, 'task_id' => $taskId, 'due_on' => $dueOn, 'date_from' => $dateFrom,
@@ -452,10 +452,11 @@ final class Intelligence
         return $filters;
     }
 
-    private static function searchTerm(?string $phone, ?string $text): ?string
+    /** @internal */
+    public static function searchTerm(?string $phone, ?string $text): ?string
     {
         if ($phone !== null && $text !== null) {
-            throw new FilterError('Pass phone or text, not both: the API has one search field.');
+            throw new InvalidRequestError('Pass phone or text, not both: the API has one search field.');
         }
         $term = $phone ?? $text;
         if ($term === null) {
@@ -463,7 +464,7 @@ final class Intelligence
         }
         $term = trim($term);
         if (mb_strlen($term) < 2) {
-            throw new FilterError('Search terms need at least 2 characters (shorter ones are ignored by the API).');
+            throw new InvalidRequestError('Search terms need at least 2 characters (shorter ones are ignored by the API).');
         }
         return $term;
     }
@@ -483,7 +484,7 @@ final class Intelligence
     private static function https(string $url): void
     {
         if (stripos($url, 'https://') !== 0) {
-            throw new FilterError('Webhook URLs must use HTTPS.');
+            throw new InvalidRequestError('Webhook URLs must use HTTPS.');
         }
     }
 }
