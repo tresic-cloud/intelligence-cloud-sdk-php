@@ -49,6 +49,6 @@ try {
     $summary = $accounts->removeUser($customer, $sam->userId);
     echo 'released lines: ' . implode(',', $summary->releasedLines) . "\n";
 } catch (AccountError $e) {
-    fwrite(STDERR, "stopped at {$e->step}: {$e->cause()->getMessage()}\n");   // run again to continue
+    fwrite(STDERR, "stopped at {$e->step}: {$e->cause->getMessage()}\n");   // run again to continue
     exit(1);
 }

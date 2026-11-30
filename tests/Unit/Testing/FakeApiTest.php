@@ -70,7 +70,7 @@ final class FakeApiTest extends TestCase
         $sam = new \IntelligenceCloud\Accounts\PersonSpec('sam.ortiz@example.com', 'Sam', 'Ortiz');
         $member = $admin->accounts->addBaseUser($seeded->customer, $sam, $team, '2109');
         self::assertSame('base_user', $member->license);
-        self::assertContains(['POST', "/companies/{$seeded->companyId()}/users"], $api->writes());
+        self::assertContains(['POST', "/companies/{$seeded->companyId}/users"], $api->writes);
         $fa = $api->faNumbers($team->locationId);
         self::assertSame('2109', end($fa));
         $start = count($api->requests);

@@ -179,7 +179,7 @@ final class Conversations
     public function window(\DateTimeInterface|string|null $day, \DateTimeInterface|string|null $since, \DateTimeInterface|string|null $until, ?int $defaultDays = null): array
     {
         if ($day !== null && ($since !== null || $until !== null)) {
-            throw new InvalidRequestError('Pass day, or since/until, not both');
+            throw new InvalidRequestError('Pass day, or since and until, not both');
         }
         if ($day !== null) {
             if (is_string($day)) {
@@ -207,10 +207,10 @@ final class Conversations
         }
         $span = (float) $end->format('U.u') - (float) $start->format('U.u');
         if ($span <= 0) {
-            throw new InvalidRequestError('until must be after since');
+            throw new InvalidRequestError('until: must be after since');
         }
         if ($span > self::MAX_WINDOW_DAYS * 86400) {
-            throw new InvalidRequestError(sprintf('The window is at most %d days', self::MAX_WINDOW_DAYS));
+            throw new InvalidRequestError(sprintf('since and until: the window is at most %d days', self::MAX_WINDOW_DAYS));
         }
         return [$start, $end];
     }
@@ -387,7 +387,7 @@ final class Conversations
     ): array {
         $limit = self::limit($limit, self::MAX_LIMIT);
         [$start, $end] = $this->window($day, $since, $until);
-        $term = Intelligence::searchTerm($number, $search);
+        $term = Intelligence::searchTerm($number, $search, 'number', 'search');
         self::checkTeam($team);
         $this->requireUser();
         $lid = $this->teamId($team);
@@ -472,7 +472,7 @@ final class Conversations
     public function callerHistory(string $number, int $limit = 10): array
     {
         $limit = self::limit($limit, self::MAX_HISTORY);
-        $term = Intelligence::searchTerm($number, null); // 2 to 200 characters
+        $term = Intelligence::searchTerm($number, null, 'number', 'search'); // 2 to 200 characters
         [$start, $end] = $this->window(null, null, null, self::MAX_WINDOW_DAYS);
         $this->requireUser();
         $rows = $this->pages(fn (int $n, ?string $cur) => $this->c->calls->listCalls([
@@ -558,7 +558,7 @@ final class Conversations
         $this->requireUser();
         $lid = $this->teamId($team);
         if ($lid === null) {
-            throw new InvalidRequestError('team is required');
+            throw new InvalidRequestError('team: required');
         }
         $first = $this->c->calls->listCalls(['date_from' => $start, 'date_to' => $end, 'location_id' => $lid, 'limit' => self::PAGE]);
         $rows = $first->items;

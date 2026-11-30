@@ -18,8 +18,13 @@ final class SeededCustomer
         public readonly array $baseUsers = [],
         public readonly array $managers = [],
     ) {
+        $this->companyId = $customer->companyId;
     }
 
+    /** The company id (the same as `$customer->companyId`). */
+    public readonly string $companyId;
+
+    /** @deprecated Read the property `$companyId`. */
     public function companyId(): string
     {
         return $this->customer->companyId;

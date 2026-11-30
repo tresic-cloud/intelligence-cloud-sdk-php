@@ -210,7 +210,30 @@ final class FakeApi
         };
     }
 
-    /** @return list<array{0:string,1:string}> every write request so far as [method, path], oldest first */
+    /**
+     * Read-only values as properties: `$api->writes` (every write request so far as [method, path], oldest
+     * first) and `$api->authLog` (sign-in and token renewal, see authLog()). `$api->requests` is the full log.
+     *
+     * @return list<array{0:string,1:string}>|null
+     */
+    public function __get(string $name): ?array
+    {
+        return match ($name) {
+            'writes' => $this->writesSince(0),
+            'authLog' => $this->authLog,
+            default => throw new \Error(sprintf('Undefined property: %s::$%s', self::class, $name)),
+        };
+    }
+
+    public function __isset(string $name): bool
+    {
+        return $name === 'writes' || $name === 'authLog';
+    }
+
+    /**
+     * @deprecated Read the property `$writes`.
+     * @return list<array{0:string,1:string}> every write request so far as [method, path], oldest first
+     */
     public function writes(): array
     {
         return $this->writesSince(0);
@@ -236,6 +259,7 @@ final class FakeApi
      * Sign-in and token renewal, oldest first: ["login" | "refresh" | "refresh_reused", email].
      * "refresh_reused" means a used refresh token was sent again and every session of that login ended.
      *
+     * @deprecated Read the property `$authLog`.
      * @return list<array{0:string,1:string}>
      */
     public function authLog(): array

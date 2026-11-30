@@ -202,7 +202,7 @@ final class Intelligence
         }
         $id = strtolower($alertId); // whitespace around it is refused by the UUID check
         if (!Query::isUuid($id)) {
-            throw new InvalidRequestError('getAlert needs an alert id (UUID).');
+            throw new InvalidRequestError('alertId: a UUID');
         }
         $this->requireFrontline();
         foreach ($this->c->alerts->listAlerts(['search' => $id, 'limit' => 10])->items as $a) {
@@ -317,7 +317,7 @@ final class Intelligence
         Ids::requirePath($slug, 'slug');
         $this->requireFrontline();
         $f = self::compact(['date_from' => $dateFrom, 'date_to' => $dateTo, 'sentiment' => $sentiment, 'outcome' => $outcome,
-            'search' => self::searchTerm(null, $search), 'location_id' => $locationIds, 'company_id' => $companyId]);
+            'search' => self::searchTerm(null, $search, 'phone', 'search'), 'location_id' => $locationIds, 'company_id' => $companyId]);
         return $this->c->insights->listTopicCalls($slug, $f + self::paging($limit, $cursor));
     }
 
@@ -338,7 +338,7 @@ final class Intelligence
         Ids::requirePath($slug, 'slug');
         $this->requireFrontline();
         $f = self::compact(['date_from' => $dateFrom, 'date_to' => $dateTo, 'sentiment' => $sentiment, 'outcome' => $outcome,
-            'search' => self::searchTerm(null, $search), 'location_id' => $locationIds, 'company_id' => $companyId]);
+            'search' => self::searchTerm(null, $search, 'phone', 'search'), 'location_id' => $locationIds, 'company_id' => $companyId]);
         return $this->c->insights->iterTopicCalls($slug, $f);
     }
 
@@ -413,7 +413,7 @@ final class Intelligence
         ?bool $hasOpenTasks, ?bool $multiLeg, array|string|null $locationIds, ?string $companyId): array
     {
         if ($hasOpenTasks === false) {
-            throw new InvalidRequestError('has_open_tasks only filters for true. Leave it out otherwise.');
+            throw new InvalidRequestError('hasOpenTasks: only true filters; leave it out (null) otherwise');
         }
         return self::compact([
             'search' => self::searchTerm($phone, $text), 'date_from' => $dateFrom, 'date_to' => $dateTo, 'status' => $status,
@@ -436,7 +436,7 @@ final class Intelligence
             $alertName = self::text($alertName, 'alertName');
         }
         return self::compact([
-            'keyword' => $alertName, 'numbers' => $numbers, 'search' => self::searchTerm(null, $text), 'sentiment' => $sentiment,
+            'keyword' => $alertName, 'numbers' => $numbers, 'search' => self::searchTerm(null, $text, 'phone', 'text'), 'sentiment' => $sentiment,
             'date_from' => $dateFrom, 'date_to' => $dateTo, 'location_id' => $locationIds, 'topic' => $topic, 'company_id' => $companyId,
         ]);
     }
@@ -446,11 +446,11 @@ final class Intelligence
         ?string $search, array|string|null $locationIds, mixed $todayStart, ?string $companyId): array
     {
         if ($taskId !== null && $dueOn !== null) {
-            throw new InvalidRequestError('listTasks: task_id cannot be combined with due_on.');
+            throw new InvalidRequestError('taskId cannot be combined with dueOn');
         }
         return self::compact([
             'status' => $status, 'call_id' => $callId, 'task_id' => $taskId, 'due_on' => $dueOn, 'date_from' => $dateFrom,
-            'date_to' => $dateTo, 'search' => self::searchTerm(null, $search), 'location_id' => $locationIds,
+            'date_to' => $dateTo, 'search' => self::searchTerm(null, $search, 'phone', 'search'), 'location_id' => $locationIds,
             'today_start' => $todayStart, 'company_id' => $companyId,
         ]);
     }
@@ -482,21 +482,22 @@ final class Intelligence
     }
 
     /** @internal */
-    public static function searchTerm(?string $phone, ?string $text): ?string
+    public static function searchTerm(?string $phone, ?string $text, string $phoneName = 'phone', string $textName = 'text'): ?string
     {
         if ($phone !== null && $text !== null) {
-            throw new InvalidRequestError('Pass phone or text, not both: the API has one search field.');
+            throw new InvalidRequestError(sprintf('Pass %s or %s, not both: the API has one search field', $phoneName, $textName));
         }
         $term = $phone ?? $text;
         if ($term === null) {
             return null;
         }
+        $name = $phone !== null ? $phoneName : $textName;
         $term = trim($term);
         if (Text::length($term) < 2) {
-            throw new InvalidRequestError('Search terms need at least 2 characters (shorter ones are ignored by the API).');
+            throw new InvalidRequestError(sprintf('%s: at least 2 characters (shorter ones are ignored by the API)', $name));
         }
         if (Text::length($term) > 200) {
-            throw new InvalidRequestError('Search terms: at most 200 characters.');
+            throw new InvalidRequestError(sprintf('%s: at most 200 characters', $name));
         }
         return $term;
     }
@@ -516,7 +517,7 @@ final class Intelligence
     private static function https(#[\SensitiveParameter] string $url): void
     {
         if (stripos($url, 'https://') !== 0) {
-            throw new InvalidRequestError('Webhook URLs must use HTTPS.');
+            throw new InvalidRequestError('url: must start with https://');
         }
     }
 }

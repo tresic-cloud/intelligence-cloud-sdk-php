@@ -13,8 +13,12 @@ namespace IntelligenceCloud\Exception;
  */
 class AccountError extends IntelligenceCloudError
 {
+    /** The error that stopped the helper (the same as `getPrevious()`). */
+    public readonly \Throwable $cause;
+
     public function __construct(public readonly string $step, public readonly mixed $result, \Throwable $cause)
     {
+        $this->cause = $cause;
         parent::__construct(sprintf('Stopped at step "%s": %s. Run the helper again to continue.', $step, $cause->getMessage()), 0, $cause);
     }
 
@@ -39,7 +43,7 @@ class AccountError extends IntelligenceCloudError
         return null;
     }
 
-    /** The error that stopped the helper. */
+    /** @deprecated Read the property `$cause`. */
     public function cause(): \Throwable
     {
         /** @var \Throwable */

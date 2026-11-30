@@ -18,7 +18,7 @@ final class MyIntegrationTest extends TestCase
         $member = $admin->accounts->addBaseUser($seeded->customer, $sam, $team, '2109');
 
         self::assertSame('base_user', $member->license);
-        self::assertContains(['POST', "/companies/{$seeded->companyId()}/users"], $api->writes());
+        self::assertContains(['POST', "/companies/{$seeded->companyId}/users"], $api->writes);
         self::assertSame('2109', $api->faNumbers($team->locationId)[count($api->faNumbers($team->locationId)) - 1]);
         $start = count($api->requests);
         $admin->accounts->addBaseUser($seeded->customer, $sam, $team, '2109');

@@ -82,8 +82,10 @@ maxRetries = 3, connectorTimeout = 600, loginRateLimitWait = 60, maskNumbers = t
 appUrl = 'https://app.intelligence.cloud', deadline = 120, clock = null)`. `userAgent` is sent ahead of
 the SDK's own; `httpClient` is any Guzzle `ClientInterface`; `deadline` bounds one API request with its
 sign-in, renewal, retries and waits (see [Retries](#retries)); `clock` replaces the clock the deadline
-reads (tests). If you pass your own HTTP client, keep certificate verification on. The client never follows redirects, and refuses a `baseUrl` that is
+reads (tests). `connectorTimeout` applies to the low-level connector methods only (`$client->connectors->createConnector()` and the others that wait); the account helpers (`createCustomer`, `addTeam`, `setConnector`) wait as long as the `timeout` of the `ConnectorSpec` you give them (default 600 seconds). `getenv()` returns `string|false`: check it before you pass it to the SDK, which declares strict types (`getenv('X') ?: throw new RuntimeException('X is not set')`; the examples cast with `(string)`). If you pass your own HTTP client, keep certificate verification on. The client never follows redirects, and refuses a `baseUrl` that is
 not `https://` (except on localhost).
+
+**Reading values.** A value is a read-only property (`$customer->teams`, `$err->cause`, `$seeded->companyId`, `$api->writes`); an action or a lookup with arguments is a method (`$api->writesSince($start)`, `$api->count(...)`). The older zero-argument methods (`cause()`, `writes()`, `authLog()`, `companyId()`, `callType()` and the like) still work and are deprecated.
 
 ### Sign-in, tokens and sign-out
 
@@ -195,7 +197,7 @@ $admin->accounts->activateAlerts($customer);   // every team; a team with no man
   as `"1.5"` (a float). Surrounding whitespace in an id is refused, not trimmed.
   `teams`, `userIds` and `phrases` take any iterable and read it once.
 - **Stops are reported.** A helper that fails part-way throws `AccountError` with `$step`,
-  `$result` (so far) and the cause (`cause()` or `getPrevious()`). Run it again with the same input
+  `$result` (so far) and the cause (`$cause`, the same as `getPrevious()`). Run it again with the same input
   to continue; `changeLicense` and `moveUser` also recognise a person they left part-way. A
   connector that does not become active stops `createCustomer`, `addTeam` and `setConnector` at the
   end, once everything else is built: `$step` is `"connectors"` and the cause is
@@ -212,7 +214,7 @@ $admin->accounts->activateAlerts($customer);   // every team; a team with no man
 - **One process at a time per customer.** Every list (lines, group membership, products) is read, merged and written back, so do not run helpers for the same customer from several processes at the same time: the later write would replace the earlier one.
 - **Invitations go last.** People are created without one; it is emailed once their products,
   groups and lines are in place (`invite: false` holds it back; `sendInvitations` sends it later).
-- **Connectors.** `new ConnectorSpec($type, $config, name: null, timeout: 600)` takes the phone
+- **Connectors.** `new ConnectorSpec($type, $config, name: null, timeout: 600)` (`timeout` is how long the account helpers wait for the connector to settle; the client's `connectorTimeout` is not used by them) takes the phone
   platform as the API names it and that platform's own settings; `ConnectorSpec::netsapiens($apiUrl,
   $domain, $apiKey)` is the shortcut for the documented one. Give the key in full each time: it is
   sent when a connector is created or repaired and is never kept, logged or shown. Any setting whose
@@ -377,7 +379,7 @@ at most once a day over a bounded date window.
   applies `location_ids`.
 - **Connectors:** `createConnector` and `reactivateConnector` wait until the connector is running (`active` or `connected`), `deactivateConnector`
   waits for `inactive`, checking every 10 seconds for up to 10 minutes (`connectorTimeout` on the
-  client, `$timeout` per call; `wait: false` returns at once). `error` throws `ConnectorError` with
+  client sets the default for these low-level methods, `$timeout` per call overrides it; account helpers use the `timeout` of their `ConnectorSpec`; `wait: false` returns at once). `error` throws `ConnectorError` with
   `$stateReason`; no final status in time throws `ConnectorTimeoutError`.
 - **Responses** carry only the fields in the published reference. Anything else is dropped. The
   one-time sign-in link a user create can return is never passed through or logged.
@@ -482,8 +484,8 @@ IntelligenceCloudError
 │   └─ FrontlineRequiredError (`$ic->intelligence` asked for conversation data with an admin login)
 ├─ ConnectorError (a connector ended in error; $stateReason)
 │   └─ ConnectorTimeoutError (a new connector did not settle in time)
-├─ ExtensionMappingError (numbers not mapped; $userId, cause())
-├─ AccountError (an account helper stopped part-way; $step, $result, cause(), find($class))
+├─ ExtensionMappingError (numbers not mapped; $userId, $cause)
+├─ AccountError (an account helper stopped part-way; $step, $result, $cause, find($class))
 └─ WebhookPayloadError (a webhook body is not JSON or is malformed: answer 400)
     └─ PayloadTooLargeError (over 256 KB: answer 413)
 ```
@@ -628,8 +630,8 @@ Laravel (`examples/laravel/AfterCallWebhookController.php`) follows the same ord
 `DedupStore` and `IcCall::updateOrCreate` as the write.
 
 `AfterCallEvent` has `callId`, `locationId`, `timestamp`, `isTest`, `call`, `summary`, `location`,
-`raw`, and `callType()`, `callerNumber()`, `calleeNumber()`, `durationSeconds()`, `summaryText()`,
-`sentiment()`.
+`raw`, and the read-only values `callType`, `callerNumber`, `calleeNumber`, `durationSeconds`,
+`summaryText` and `sentiment` (properties; null when the event does not carry them).
 
 ### Receive First Alert
 
@@ -701,7 +703,7 @@ final class MyIntegrationTest extends TestCase
         $member = $admin->accounts->addBaseUser($seeded->customer, $sam, $team, '2109');
 
         self::assertSame('base_user', $member->license);
-        self::assertContains(['POST', "/companies/{$seeded->companyId()}/users"], $api->writes());
+        self::assertContains(['POST', "/companies/{$seeded->companyId}/users"], $api->writes);
         self::assertSame('2109', $api->faNumbers($team->locationId)[count($api->faNumbers($team->locationId)) - 1]);
         $start = count($api->requests);
         $admin->accounts->addBaseUser($seeded->customer, $sam, $team, '2109');
@@ -749,12 +751,12 @@ final class MyIntegrationTest extends TestCase
 |---|---|
 | `new FakeApi(connectorOutcome: 'active', role: 'admin', strict: true)` | A new, empty fake |
 | `client(role: null, ...$clientOptions)` | A real `Client` (role `'admin'` or `'user'`); other named arguments go to the `Client` constructor; waits do not sleep unless you pass `sleeper`; `httpClient` is refused |
-| `seedCustomer(teams: 1, people: true)` | Riverbend Auto Group through the account layer: teams, Management, two Base Users per team, one manager. Returns `SeededCustomer` (`customer`, `baseUsers`, `managers`, `companyId()`) |
+| `seedCustomer(teams: 1, people: true)` | Riverbend Auto Group through the account layer: teams, Management, two Base Users per team, one manager. Returns `SeededCustomer` (`customer`, `baseUsers`, `managers`, `companyId`: read-only properties) |
 | `seedCalls(n: 3, locationId: null, day: null, alerts: true, tasks: true)` | Fictional calls with details, tasks and alerts (555-01xx numbers). Returns the call ids, newest first |
 | `$connectorOutcome` | `'active'`, `'connected'`, `'error'` or `'stuck'` (never settles) for connectors created from now on |
 | `failNext(status: null, network: null, method: null, path: null, retryAfter: null)` | The next matching request fails once: an HTTP status, or `network: 'connect'` (never left), `'read_timeout'`, `'write_timeout'` or `'undecodable'`. A renewal that fails any way but `'connect'` has used its token |
 | `failWrite(nth: 1, status: 400)`, `networkDown(down: true)`, `rateLimit(count: 1, retryAfter: 1)`, `expireAccessTokens()` | Simpler knobs: the nth write fails; no network; 429s; every access token expires (the next call renews) |
-| `$requests`, `writes()`, `writesSince($start)`, `count($method, $pathRegex)`, `resetLog()`, `authLog()` | The request log (`FakeRequest`: method, path, query, body, operation). Sign-in and renewal are in `authLog()`: `login`, `refresh`, and `refresh_reused` when a used refresh token was sent again, which ends every session of that login, as on the platform |
+| `$requests`, `$writes`, `$authLog` (read-only properties), `writesSince($start)`, `count($method, $pathRegex)`, `resetLog()` | The request log (`FakeRequest`: method, path, query, body, operation). Sign-in and renewal are in `$authLog`: `login`, `refresh`, and `refresh_reused` when a used refresh token was sent again, which ends every session of that login, as on the platform |
 | `products($uid, $lid)`, `numbers($uid, $connectorId)`, `faNumbers($lid)`, `ihNumbers($lid)`, `groupMembers($lid, $name)` | State to assert on |
 | `httpHandler()` | The fake as a Guzzle handler, to send a request the SDK would refuse and see how the fake answers |
 
