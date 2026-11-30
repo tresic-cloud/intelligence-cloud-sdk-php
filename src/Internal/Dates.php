@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace IntelligenceCloud\Internal;
 
-use IntelligenceCloud\Exception\FilterError;
+use IntelligenceCloud\Exception\InvalidRequestError;
 
 /** @internal */
 final class Dates
@@ -25,7 +25,7 @@ final class Dates
                 ->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
         }
         if (!is_string($value) || !preg_match(self::RFC3339, $value)) {
-            throw new FilterError(sprintf(
+            throw new InvalidRequestError(sprintf(
                 '%s needs a full RFC 3339 timestamp, e.g. 2026-11-01T00:00:00Z (a date alone is refused by the API).',
                 $name,
             ));
@@ -36,7 +36,7 @@ final class Dates
         try {
             $dt = new \DateTimeImmutable($value);
         } catch (\Exception) {
-            throw new FilterError(sprintf('%s is not a valid timestamp.', $name));
+            throw new InvalidRequestError(sprintf('%s is not a valid timestamp.', $name));
         }
         return $dt->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
     }
@@ -48,7 +48,7 @@ final class Dates
             return $value->format('Y-m-d');
         }
         if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
-            throw new FilterError(sprintf('%s needs a date in the form YYYY-MM-DD.', $name));
+            throw new InvalidRequestError(sprintf('%s needs a date in the form YYYY-MM-DD.', $name));
         }
         return $value;
     }

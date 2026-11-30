@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace IntelligenceCloud\Exception;
 
 /**
- * A workflow created or updated the user but could not map the user's numbers. The usual cause
+ * An account helper created or updated the user but could not map the user's numbers. The usual cause
  * is a connector that is not `active` yet, or an extension another location already monitors.
- * Nothing after the refused mapping (managers, First Alert, Insights Hub) was changed. Fix the
- * cause, then run the workflow again (it finds the user and carries on) or call syncNumbers.
+ * Nothing after the refused mapping (team lists, invitation) was changed. Fix the
+ * cause, then run the helper again (it finds the user and carries on) or call syncLines.
  */
 class ExtensionMappingError extends IntelligenceCloudError
 {

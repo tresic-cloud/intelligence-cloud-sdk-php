@@ -6,7 +6,7 @@ namespace IntelligenceCloud\Api;
 
 use IntelligenceCloud\Api\Generated\FirstAlertApiBase;
 use IntelligenceCloud\Client;
-use IntelligenceCloud\Exception\FilterError;
+use IntelligenceCloud\Exception\InvalidRequestError;
 
 /**
  * First Alert operations. The location config PUT is a full replacement that clears
@@ -24,7 +24,7 @@ final class FirstAlertApi extends FirstAlertApiBase
     public function saveFirstAlertConfig(string $locationId, array $body): ?array
     {
         if (!array_key_exists('webhook_url', $body)) {
-            throw new FilterError('saveFirstAlertConfig: send webhook_url every time (null to clear). The API clears it when it is left out.');
+            throw new InvalidRequestError('saveFirstAlertConfig: send webhook_url every time (null to clear). The API clears it when it is left out.');
         }
         return parent::saveFirstAlertConfig($locationId, $body);
     }

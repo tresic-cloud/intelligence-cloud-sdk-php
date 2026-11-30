@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace IntelligenceCloud\Api;
 
-use IntelligenceCloud\Exception\FilterError;
+use IntelligenceCloud\Exception\InvalidRequestError;
 
 /** @internal merge helpers for number mappings */
 final class Mappings
@@ -98,7 +98,7 @@ final class Mappings
         foreach ($numbers as $n) {
             $v = trim((string) $n);
             if ($v === '') {
-                throw new FilterError('numbers: empty entry');
+                throw new InvalidRequestError('numbers: empty entry');
             }
             if (!in_array($v, $out, true)) {
                 $out[] = $v;

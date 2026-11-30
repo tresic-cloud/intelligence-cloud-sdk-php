@@ -4,24 +4,26 @@ declare(strict_types=1);
 
 namespace IntelligenceCloud\Tests\Live;
 
+use IntelligenceCloud\Accounts\AlertSetting;
+use IntelligenceCloud\Accounts\AlertSettings;
+use IntelligenceCloud\Accounts\ConnectorSpec;
+use IntelligenceCloud\Accounts\Customer;
+use IntelligenceCloud\Accounts\CustomerSpec;
+use IntelligenceCloud\Accounts\PersonSpec;
+use IntelligenceCloud\Accounts\TeamSpec;
 use IntelligenceCloud\Client;
+use IntelligenceCloud\Exception\AccountError;
 use IntelligenceCloud\Exception\ConflictError;
 use IntelligenceCloud\Exception\ExtensionMappingError;
 use IntelligenceCloud\Exception\ValidationError;
-use IntelligenceCloud\Lifecycle\ConnectorSpec;
-use IntelligenceCloud\Lifecycle\LocationSpec;
-use IntelligenceCloud\Lifecycle\SeatCustomer;
-use IntelligenceCloud\Lifecycle\SeatCustomerSpec;
-use IntelligenceCloud\Lifecycle\UserSpec;
 use PHPUnit\Framework\Attributes\Depends;
 
 /**
- * Customer lifecycle against a test reseller, as reseller admin (see LiveTestCase for the environment).
+ * The account layer against a test reseller, as reseller admin (see LiveTestCase for the environment).
  *
- * Reads: the existing Seat customer IC_LIVE_SEAT_COMPANY_ID. Writes: only in the company named
+ * Reads: the existing customer IC_LIVE_EXISTING_COMPANY_ID. Writes: only in the company named
  * IC_LIVE_COMPANY_NAME, created on the first run and deactivated at the end of every run. Test
- * users are created with send_invitation=false; the platform always emails the company's primary
- * contact.
+ * users are created with invite: false; the platform always emails the company's primary contact.
  *
  * IC_LIVE_EXPECT_CONNECTOR says which status the test key reaches: "error" (the default; the
  * connector ends in error/invalid_permissions and user number mappings are refused) or "active".
@@ -29,9 +31,9 @@ use PHPUnit\Framework\Attributes\Depends;
 final class AdminLifecycleLiveTest extends LiveTestCase
 {
     /** @return list<string> */
-    private static function phrases(): array
+    private static function phrases(string $var): array
     {
-        $lines = file(self::requireEnv('IC_LIVE_THREAT_PHRASES_FILE'), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
+        $lines = file(self::requireEnv($var), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
         return array_values(array_filter(array_map('trim', $lines), static fn ($l) => $l !== ''));
     }
 
@@ -40,42 +42,66 @@ final class AdminLifecycleLiveTest extends LiveTestCase
         return self::env('IC_LIVE_EXPECT_CONNECTOR') ?? 'error';
     }
 
-    private static ?SeatCustomer $customer = null;
+    private static function connector(): ConnectorSpec
+    {
+        return ConnectorSpec::netsapiens(self::requireEnv('SBX_NS_API_URL'), self::requireEnv('SBX_NS_DOMAIN'), self::requireEnv('SBX_NS_API_KEY'), timeout: 90.0);
+    }
+
+    private static function customerSpec(): CustomerSpec
+    {
+        return new CustomerSpec(
+            companyName: self::requireEnv('IC_LIVE_COMPANY_NAME'),
+            admin: new PersonSpec(self::testEmail(1), 'SDK', 'Admin', phoneNumber: '+15555550100'),
+            team: new TeamSpec(self::env('IC_LIVE_LOCATION_NAME') ?? 'SDK Test - Main', '1 Example Way', 'Springfield', 'IL', 'United States', '62701', self::env('IC_LIVE_VERTICAL') ?? 'csps-msps'),
+            connector: self::connector(),
+            alerts: new AlertSettings(
+                customerThreat: new AlertSetting(phrases: self::phrases('IC_LIVE_THREAT_PHRASES_FILE')),
+                upsetCustomer: new AlertSetting(phrases: self::phrases('IC_LIVE_UPSET_PHRASES_FILE')),
+            ),
+            companyCode: self::env('IC_LIVE_COMPANY_CODE'),
+            mfaOff: true,
+            reactivate: true, // a previous run deactivated it
+        );
+    }
+
+    private static ?Customer $customer = null;
     /** @var list<string> */
     private static array $users = [];
 
     // ------------------------------------------------------------ reads
 
-    public function testReconstructsAnExistingSeatCustomer(): void
+    public function testReadsAnExistingCustomer(): void
     {
         $ic = self::admin();
-        $c = $ic->workflows->getSeatCustomer(self::requireEnv('IC_LIVE_SEAT_COMPANY_ID'));
-        foreach ([$c->managerAlertsGroupId, $c->insightsHubGroupId, $c->upsetCustomerRuleId, $c->customerThreatRuleId] as $id) {
-            self::assertNotNull($id);
+        $c = $ic->accounts->getCustomer(self::requireEnv('IC_LIVE_EXISTING_COMPANY_ID'));
+        self::assertNotNull($c->management);
+        self::assertNotEmpty($c->teams);
+        self::assertNull($c->management->rules->customerThreat, 'Management has no alert rules');
+        foreach ($c->teams as $t) {
+            self::assertNotNull($t->groups->insightsHubAccess);
+            self::assertNotNull($t->rules->lowSentiment);
         }
-        $rule = Client::unwrap($ic->firstAlert->getAlertRule($c->locationId, (string) $c->upsetCustomerRuleId));
-        self::assertSame(['operator' => 'lt', 'threshold' => -40], $rule['triggers'][0]['config']);
-
-        $managers = $ic->workflows->listManagers($c);
-        $frontline = $ic->workflows->listFrontlineUsers($c);
-        self::assertSame([], array_values(array_intersect(array_column($managers, 'id'), array_column($frontline, 'id'))));
-        foreach (array_merge($managers, $frontline) as $u) {
-            self::assertNotSame('deactivated', $u['status']);
+        $members = $ic->accounts->listMembers($c);
+        foreach ($members as $m) {
+            self::assertContains($m->license, ['base_user', 'base_manager', 'integration', 'other']);
         }
-        self::assertFalse($ic->workflows->syncNumbers($c, true)['applied']);
+        self::assertFalse($ic->accounts->syncLines($c, dryRun: true)->applied);
     }
 
     public function testConnectorResponsesAreProjected(): void
     {
         $ic = self::admin();
-        $companyId = self::requireEnv('IC_LIVE_SEAT_COMPANY_ID');
-        $c = $ic->workflows->getSeatCustomer($companyId);
-        if ($c->connectorId === null) {
-            self::markTestSkipped('The Seat customer has no connector.');
+        $companyId = self::requireEnv('IC_LIVE_EXISTING_COMPANY_ID');
+        $c = $ic->accounts->getCustomer($companyId);
+        $team = $c->teams[0] ?? null;
+        if ($team === null || $team->connectorId === null) {
+            self::markTestSkipped('The existing customer has no connector.');
         }
-        $con = Client::unwrap($ic->connectors->getConnector($c->locationId, $c->connectorId));
-        self::assertSame(['api_url', 'domain'], array_keys($con['config']));
+        $con = Client::unwrap($ic->connectors->getConnector($team->locationId, $team->connectorId));
         self::assertArrayNotHasKey('subscription_id', $con);
+        foreach (array_keys($con['config']) as $k) {
+            self::assertDoesNotMatchRegularExpression('/key|secret|token|password/i', (string) $k);
+        }
         foreach ($ic->connectors->listCompanyConnectors($companyId, ['status' => $con['status']])->items as $row) {
             self::assertSame($con['status'], $row['status']);
             self::assertArrayNotHasKey('unmonitored', $row);
@@ -85,56 +111,57 @@ final class AdminLifecycleLiveTest extends LiveTestCase
     public function testFindCompanyByName(): void
     {
         $ic = self::admin();
-        $companyId = self::requireEnv('IC_LIVE_SEAT_COMPANY_ID');
+        $companyId = self::requireEnv('IC_LIVE_EXISTING_COMPANY_ID');
         $name = Client::unwrap($ic->companies->getCompany($companyId))['company_name'];
         $rid = Client::unwrap($ic->account->getMe())['reseller_id'];
-        self::assertSame($companyId, $ic->companies->findCompany($rid, $name)['id'] ?? null);
+        self::assertContains($companyId, array_column($ic->companies->findCompanies($rid, $name), 'id'));
     }
 
-    // ------------------------------------------------------------ lifecycle (writes in the SDK test company only)
+    // ------------------------------------------------------------ account layer (writes in the SDK test company only)
 
-    public function testProvisionSeatCustomer(): void
+    public function testCreateCustomer(): void
     {
         $ic = self::admin();
-        $location = self::env('IC_LIVE_LOCATION_NAME') ?? 'SDK Test - Main';
-        $spec = new SeatCustomerSpec(
-            companyName: self::requireEnv('IC_LIVE_COMPANY_NAME'),
-            adminName: 'SDK Test Admin',
-            adminEmail: self::testEmail(1),
-            adminPhone: '+15555550100',
-            location: new LocationSpec($location, '1 Example Way', 'Springfield', 'IL', 'United States', '62701', self::env('IC_LIVE_VERTICAL') ?? 'csps-msps'),
-            companyCode: self::env('IC_LIVE_COMPANY_CODE'),
-            mfaOff: true,
-            threatPhrases: self::phrases(),
-            connector: new ConnectorSpec(self::requireEnv('SBX_NS_API_URL'), self::requireEnv('SBX_NS_DOMAIN'), self::requireEnv('SBX_NA_API_KEY'), str_replace(' - Main', ' - phone system', $location), 90.0),
-            reactivate: true, // a previous run deactivated it
-        );
-        $c = $ic->workflows->provisionSeatCustomer($spec);
-        self::$customer = $c;
-        self::assertNotNull($c->connectorId);
-        self::assertSame(self::expectConnector(), $c->connectorStatus);
-        if (self::expectConnector() === 'error') {
-            self::assertSame('invalid_permissions', $c->connectorStateReason);
+        $spec = self::customerSpec();
+        try {
+            $c = $ic->accounts->createCustomer($spec);
+        } catch (AccountError $e) {
+            // A connector that does not become active stops the helper after everything else is built.
+            self::assertSame('connectors', $e->step);
+            self::assertSame('error', self::expectConnector());
+            $c = $e->result;
         }
-
+        self::$customer = $c;
+        $team = $c->teams[0];
+        self::assertNotNull($team->connectorId);
+        // a running connector reports active or connected
+        self::assertContains($team->connectorStatus, self::expectConnector() === 'active' ? ['active', 'connected'] : ['error']);
+        if (self::expectConnector() === 'error') {
+            self::assertSame('invalid_permissions', $team->connectorStateReason);
+        }
         self::assertFalse(Client::unwrap($ic->companies->getCompany($c->companyId))['mfa_enforced']);
-        $rule = Client::unwrap($ic->firstAlert->getAlertRule($c->locationId, (string) $c->customerThreatRuleId));
+        self::assertNull($c->management->rules->customerThreat, 'Management has no alert rules');
+        $rule = Client::unwrap($ic->firstAlert->getAlertRule($team->locationId, (string) $team->rules->customerThreat));
         self::assertSame('all', $rule['match_logic']);
-        if (in_array('rule:Customer Threat', $c->created, true)) {
+        if (in_array(sprintf('rule:%s:Customer Threat', $team->name), $c->created, true)) {
             self::assertFalse($rule['enabled'], 'rules are created switched off');
         }
         $kw = array_values(array_filter($rule['triggers'], fn ($t) => $t['trigger_type'] === 'keyword_match'));
-        self::assertEqualsCanonicalizing(self::phrases(), $kw[0]['config']['keywords']);
-        self::assertFalse(Client::unwrap($ic->insightsHub->getInsightsHubConfig($c->locationId))['monitor_all_numbers']);
+        self::assertEqualsCanonicalizing(self::phrases('IC_LIVE_THREAT_PHRASES_FILE'), $kw[0]['config']['keywords']);
+        self::assertFalse(Client::unwrap($ic->insightsHub->getInsightsHubConfig($team->locationId))['monitor_all_numbers']);
 
         // Re-running creates nothing new.
-        $again = $ic->workflows->provisionSeatCustomer($spec);
+        try {
+            $again = $ic->accounts->createCustomer(new CustomerSpec(...[...get_object_vars($spec), 'companyId' => $c->companyId]));
+        } catch (AccountError $e) {
+            $again = $e->result;
+        }
         self::assertSame([], $again->created);
-        self::assertSame($c->customerThreatRuleId, $again->customerThreatRuleId);
+        self::assertSame($team->rules->customerThreat, $again->teams[0]->rules->customerThreat);
     }
 
-    #[Depends('testProvisionSeatCustomer')]
-    public function testAddFrontlineUserStopsAtTheRefusedMapping(): void
+    #[Depends('testCreateCustomer')]
+    public function testAddBaseUserStopsAtTheRefusedMapping(): void
     {
         $ic = self::admin();
         $c = self::$customer;
@@ -143,17 +170,18 @@ final class AdminLifecycleLiveTest extends LiveTestCase
         }
         $ext = self::requireEnv('IC_LIVE_FREE_EXTENSION');
         try {
-            $ic->workflows->addFrontlineUser($c, new UserSpec(self::testEmail(2), 'SDK', 'Agent', sendInvitation: false), $ext);
+            $ic->accounts->addBaseUser($c, new PersonSpec(self::testEmail(2), 'SDK', 'Agent'), $c->teams[0], $ext, invite: false);
             self::fail('user mappings need an active connector');
-        } catch (ExtensionMappingError $e) {
-            self::assertNotNull($e->userId);
-            self::assertSame(422, $e->cause()->status);
-            self::$users[] = (string) $e->userId;
+        } catch (AccountError $e) {
+            self::assertSame('line', $e->step);
+            self::assertInstanceOf(ExtensionMappingError::class, $e->cause());
+            self::assertSame(422, $e->cause()->cause()->status);
+            self::$users[] = $e->result->userId;
         }
-        $products = Client::unwrap($ic->users->getLocationUser($c->locationId, self::$users[0]))['enabled_products'];
+        $team = $c->teams[0];
+        $products = Client::unwrap($ic->users->getLocationUser($team->locationId, self::$users[0]))['enabled_products'];
         self::assertSame(['after-call-copilot'], $products);
-        self::assertContains(self::$users[0], array_column($ic->workflows->listFrontlineUsers($c), 'id'));
-        $fa = Client::unwrap($ic->firstAlert->getFirstAlertConfig($c->locationId));
+        $fa = Client::unwrap($ic->firstAlert->getFirstAlertConfig($team->locationId));
         $numbers = [];
         foreach ($fa['connector_mappings'] ?? [] as $m) {
             $numbers = array_merge($numbers, $m['monitored_numbers']);
@@ -161,33 +189,33 @@ final class AdminLifecycleLiveTest extends LiveTestCase
         self::assertNotContains($ext, $numbers, 'nothing after the refused mapping was changed');
     }
 
-    #[Depends('testProvisionSeatCustomer')]
-    public function testAddManager(): void
+    #[Depends('testCreateCustomer')]
+    public function testAddBaseManager(): void
     {
         $ic = self::admin();
         $c = self::$customer;
-        $m = $ic->workflows->addManager($c, new UserSpec(self::testEmail(3), 'SDK', 'Manager', sendInvitation: false));
+        $team = $c->teams[0];
+        $m = $ic->accounts->addBaseManager($c, new PersonSpec(self::testEmail(3), 'SDK', 'Manager'), [$team], invite: false);
         self::$users[] = $m->userId;
         self::assertFalse($m->invited);
-        foreach ([$c->upsetCustomerRuleId, $c->customerThreatRuleId] as $rid) {
-            self::assertTrue(Client::unwrap($ic->firstAlert->getAlertRule($c->locationId, (string) $rid))['enabled'], 'switched on by addManager');
-        }
-        self::assertContains($m->userId, array_column($ic->workflows->listManagers($c), 'id'));
-        self::assertTrue(Client::unwrap($ic->insightsHub->getUserInsightsHubAccess($c->locationId, $m->userId))['enabled']);
-        $prefs = $ic->firstAlert->getAlertNotificationPreferences($c->locationId, $m->userId);
-        self::assertTrue($prefs['emailNotifications']['masterEnabled']);
-        self::assertCount(2, $prefs['emailNotifications']['alerts']);
-        self::assertArrayNotHasKey('lastChangedBy', $prefs['emailNotifications']);
+        self::assertSame('base_manager', $m->license);
+        $prefs = $ic->firstAlert->getAlertNotificationPreferences($team->locationId, $m->userId);
+        self::assertFalse($prefs['emailNotifications']['masterEnabled'], 'alert email stays off');
+        self::assertTrue(Client::unwrap($ic->insightsHub->getUserInsightsHubAccess($team->locationId, $m->userId))['enabled']);
+        self::assertContains($m->userId, array_map(fn ($x) => $x->userId, $ic->accounts->listMembers($c, license: 'base_manager')));
+        $out = $ic->accounts->activateAlerts($c);
+        self::assertSame([], $out->noManager);
     }
 
-    #[Depends('testAddManager')]
+    #[Depends('testAddBaseManager')]
     public function testExtensionConflictTextIsReplaced(): void
     {
         $ext = self::requireEnv('IC_LIVE_CONFLICT_EXTENSION');
         $c = self::$customer;
+        $team = $c->teams[0];
         try {
-            self::admin()->afterCallSettings->updateUserAfterCallSettings($c->locationId, (string) end(self::$users), [
-                'connector_mappings' => [['connector_id' => $c->connectorId, 'monitored_numbers' => [$ext]]],
+            self::admin()->afterCallSettings->updateUserAfterCallSettings($team->locationId, (string) end(self::$users), [
+                'connector_mappings' => [['connector_id' => $team->connectorId, 'monitored_numbers' => [$ext]]],
             ]);
             self::fail('expected a 409');
         } catch (ConflictError $e) {
@@ -198,22 +226,22 @@ final class AdminLifecycleLiveTest extends LiveTestCase
         }
     }
 
-    #[Depends('testProvisionSeatCustomer')]
+    #[Depends('testCreateCustomer')]
     public function testFirstAlertWebhookReadMergeWrite(): void
     {
         $ic = self::admin();
-        $c = self::$customer;
+        $team = self::$customer->teams[0];
         $ext = self::requireEnv('IC_LIVE_FREE_EXTENSION');
-        $ic->firstAlert->addMonitoredNumbers($c->locationId, (string) $c->connectorId, [$ext]);
-        $ic->intelligence->setFirstAlertWebhook($c->locationId, 'https://hooks.example.com/sdk-test/alerts');
-        self::assertSame('https://hooks.example.com/sdk-test/alerts', $ic->intelligence->getFirstAlertWebhook($c->locationId));
-        $ic->firstAlert->removeMonitoredNumbers($c->locationId, (string) $c->connectorId, [$ext]);
-        self::assertSame('https://hooks.example.com/sdk-test/alerts', $ic->intelligence->getFirstAlertWebhook($c->locationId), 'a numbers change keeps the URL');
-        $ic->intelligence->setFirstAlertWebhook($c->locationId, null);
-        self::assertNull($ic->intelligence->getFirstAlertWebhook($c->locationId));
+        $ic->firstAlert->addMonitoredNumbers($team->locationId, (string) $team->connectorId, [$ext]);
+        $ic->intelligence->setFirstAlertWebhook($team->locationId, 'https://hooks.example.com/sdk-test/alerts');
+        self::assertSame('https://hooks.example.com/sdk-test/alerts', $ic->intelligence->getFirstAlertWebhook($team->locationId));
+        $ic->firstAlert->removeMonitoredNumbers($team->locationId, (string) $team->connectorId, [$ext]);
+        self::assertSame('https://hooks.example.com/sdk-test/alerts', $ic->intelligence->getFirstAlertWebhook($team->locationId), 'a numbers change keeps the URL');
+        $ic->intelligence->setFirstAlertWebhook($team->locationId, null);
+        self::assertNull($ic->intelligence->getFirstAlertWebhook($team->locationId));
     }
 
-    #[Depends('testAddManager')]
+    #[Depends('testAddBaseManager')]
     public function testMappingSuccessPath(): void
     {
         if (self::expectConnector() !== 'active') {
@@ -221,12 +249,13 @@ final class AdminLifecycleLiveTest extends LiveTestCase
         }
         $ic = self::admin();
         $c = self::$customer;
+        $team = $c->teams[0];
         $ext = self::requireEnv('IC_LIVE_FREE_EXTENSION');
-        $u = $ic->workflows->addFrontlineUser($c, new UserSpec(self::testEmail(2), 'SDK', 'Agent', sendInvitation: false), $ext);
+        $u = $ic->accounts->addBaseUser($c, new PersonSpec(self::testEmail(2), 'SDK', 'Agent'), $team, $ext, invite: false);
         self::$users[] = $u->userId;
         self::assertFalse($u->invited);
-        self::assertSame([$ext], $ic->users->userNumbers($c->companyId, $u->userId, (string) $c->connectorId));
-        self::assertContains($ext, $ic->users->userNumbers($c->companyId, self::$users[0], (string) $c->connectorId));
+        self::assertSame([$ext], $ic->users->userNumbers($c->companyId, $u->userId, (string) $team->connectorId));
+        self::assertContains($ext, $ic->users->userNumbers($c->companyId, self::$users[0], (string) $team->connectorId));
     }
 
     public static function tearDownAfterClass(): void
@@ -238,20 +267,13 @@ final class AdminLifecycleLiveTest extends LiveTestCase
         $c = self::$customer;
         foreach (self::$users as $id) {
             try {
-                $ic->workflows->removeUser($c, $id);
+                $ic->accounts->removeUser($c, $id);
             } catch (\Throwable) {
             }
         }
-        $steps = [
-            fn () => $c->connectorId !== null ? $ic->connectors->deactivateConnector($c->locationId, $c->connectorId) : null,
-            fn () => $ic->locations->deactivateLocation($c->companyId, $c->locationId),
-            fn () => $ic->companies->deactivateCompany($c->companyId),
-        ];
-        foreach ($steps as $fn) {
-            try {
-                $fn();
-            } catch (\Throwable) {
-            }
+        try {
+            $ic->accounts->offboardCustomer($c);
+        } catch (\Throwable) {
         }
     }
 }

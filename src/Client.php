@@ -7,6 +7,8 @@ namespace IntelligenceCloud;
 use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Psr7\Utils;
+use IntelligenceCloud\Accounts\Accounts;
 use IntelligenceCloud\Api\AccountApi;
 use IntelligenceCloud\Api\AfterCallSettingsApi;
 use IntelligenceCloud\Api\AlertsApi;
@@ -24,15 +26,15 @@ use IntelligenceCloud\Api\SsoApi;
 use IntelligenceCloud\Api\TasksApi;
 use IntelligenceCloud\Api\UsersApi;
 use IntelligenceCloud\Api\WebhooksApi;
+use IntelligenceCloud\Conversations\Conversations;
 use IntelligenceCloud\Intelligence\Intelligence;
-use IntelligenceCloud\Lifecycle\Workflows;
 use IntelligenceCloud\Auth\InMemoryTokenStore;
 use IntelligenceCloud\Auth\Tokens;
 use IntelligenceCloud\Auth\TokenStore;
 use IntelligenceCloud\Exception\ApiError;
 use IntelligenceCloud\Exception\AuthError;
 use IntelligenceCloud\Exception\ConflictError;
-use IntelligenceCloud\Exception\FilterError;
+use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Exception\MfaRequiredError;
 use IntelligenceCloud\Exception\NotFoundError;
 use IntelligenceCloud\Exception\PasswordExpiredError;
@@ -50,8 +52,9 @@ use Psr\Http\Message\ResponseInterface;
  *     $me = $ic->intelligence->whoami();
  *
  * Operations are grouped by reference section: $ic->companies, $ic->locations, $ic->users, …
- * $ic->intelligence holds the conversation-intelligence helpers and $ic->workflows the Base
- * Intelligence Seat lifecycle.
+ * $ic->intelligence holds the conversation-intelligence helpers, $ic->accounts creates and
+ * maintains customers (administrator login) and $ic->conversations is what a signed-in person does
+ * with their own calls, tasks and alerts (user login).
  *
  * - Signs in on the first call and keeps the tokens in the token store (memory by default).
  * - Renews the access token before it expires and once after a 401. Refresh tokens are single
@@ -66,8 +69,9 @@ use Psr\Http\Message\ResponseInterface;
  */
 final class Client
 {
-    public const VERSION = '0.1.1';
+    public const VERSION = '0.2.0';
     public const DEFAULT_BASE_URL = 'https://app.intelligence.cloud/api/v1';
+    public const DEFAULT_APP_URL = 'https://app.intelligence.cloud';
 
     /** Renew this many seconds before the access token expires. */
     private const RENEW_MARGIN = 60;
@@ -105,7 +109,14 @@ final class Client
     public readonly InsightsApi $insights;
     public readonly WebhooksApi $webhooks;
     public readonly Intelligence $intelligence;
-    public readonly Workflows $workflows;
+    public readonly Accounts $accounts;
+    public readonly Conversations $conversations;
+    /** Show only the last four digits of caller numbers in $ic->conversations. */
+    public readonly bool $maskNumbers;
+    /** The app address used for page links (https only, no trailing slash). */
+    public readonly string $appUrl;
+    /** Write requests attempted; account helpers use it to tell a clean stop from a partial one. */
+    private int $writes = 0;
 
     public function __construct(
         private readonly string $email,
@@ -124,7 +135,13 @@ final class Client
          * 0 throws RateLimitError at once, which suits code running inside a web request.
          */
         private readonly float $loginRateLimitWait = 60.0,
+        /** Show only the last four digits of caller numbers in `$ic->conversations` (default). false shows them in full. */
+        bool $maskNumbers = true,
+        /** The app address for page links in `$ic->conversations`: https only. A provider's own portal address goes here. */
+        string $appUrl = self::DEFAULT_APP_URL,
     ) {
+        $this->maskNumbers = $maskNumbers;
+        $this->appUrl = self::checkAppUrl($appUrl);
         $this->baseUrl = rtrim($baseUrl, '/');
         self::checkBaseUrl($this->baseUrl);
         $this->tokenStore = $tokenStore ?? new InMemoryTokenStore();
@@ -158,7 +175,8 @@ final class Client
         $this->insights = new InsightsApi($this);
         $this->webhooks = new WebhooksApi($this);
         $this->intelligence = new Intelligence($this);
-        $this->workflows = new Workflows($this);
+        $this->accounts = new Accounts($this);
+        $this->conversations = new Conversations($this);
     }
 
     /** @return array<string,string> */
@@ -178,16 +196,19 @@ final class Client
      * @param array<string,mixed>  $options internal: headers, retryHeaders, rawPick
      * @return array<string,mixed>|null null for 204 responses
      */
-    public function call(string $operationId, array $path = [], array $query = [], ?array $body = null, array $options = []): ?array
+    public function call(string $operationId, array $path = [], array $query = [], #[\SensitiveParameter] ?array $body = null, array $options = []): ?array
     {
         $op = SpecTables::OPERATIONS[$operationId] ?? null;
         if ($op === null) {
-            throw new FilterError(sprintf('Unknown operation "%s".', $operationId));
+            throw new InvalidRequestError(sprintf('Unknown operation "%s".', $operationId));
         }
         $url = $this->baseUrl . $this->buildPath($op['path'], $path, $operationId);
         $qs = Query::build($operationId, $op['query'], $query);
         if ($body !== null) {
             $this->checkBody($operationId, $op, $body);
+        }
+        if ($op['method'] !== 'GET') {
+            $this->writes++;
         }
         $retrySafe = in_array($op['method'], ['GET', 'PUT', 'PATCH', 'DELETE'], true) || in_array($operationId, self::RETRY_SAFE_POST, true);
         $options['redactErrors'] = in_array($operationId, self::REDACT_ERRORS, true);
@@ -258,7 +279,7 @@ final class Client
     public function iterate(string $operationId, array $path, array $filters): \Generator
     {
         if (array_key_exists('cursor', $filters)) {
-            throw new FilterError('Iterators follow cursors themselves: leave "cursor" out.');
+            throw new InvalidRequestError('Iterators follow cursors themselves: leave "cursor" out.');
         }
         // Check the filters now, so a bad filter fails at the call and not at the first foreach.
         Query::build($operationId, SpecTables::OPERATIONS[$operationId]['query'] ?? [], $filters);
@@ -319,7 +340,7 @@ final class Client
      * Renew under the store lock. If another process already renewed (the stored access token is
      * no longer $stale), use its tokens.
      */
-    private function renew(?string $stale): Tokens
+    private function renew(#[\SensitiveParameter] ?string $stale): Tokens
     {
         return $this->tokenStore->withLock(function () use ($stale): Tokens {
             $cur = $this->tokenStore->get();
@@ -399,7 +420,7 @@ final class Client
                     ($this->sleeper)($this->backoff($attempt, null));
                     continue;
                 }
-                throw new ApiError(0, 'network_error', 'Could not reach the API.', null, 'login', $e, true);
+                throw new ApiError(0, 'network_error', 'Could not reach the API.', null, 'login', self::transportCause($e), true);
             }
             $status = $res->getStatusCode();
             if ($status === 429 && !$waited && $this->loginRateLimitWait > 0) {
@@ -430,7 +451,7 @@ final class Client
     }
 
     /** @param array<string,mixed> $body */
-    private function saveTokens(array $body): Tokens
+    private function saveTokens(#[\SensitiveParameter] array $body): Tokens
     {
         $expiresIn = (int) ($body['expires_in'] ?? 900);
         $tokens = new Tokens(
@@ -455,7 +476,7 @@ final class Client
         string $method,
         string $url,
         array $query,
-        ?array $body,
+        #[\SensitiveParameter] ?array $body,
         array $headers,
         bool $retrySafe,
         string $operationId,
@@ -474,7 +495,15 @@ final class Client
                 $req['query'] = http_build_query($query, '', '&', PHP_QUERY_RFC3986);
             }
             if ($body !== null) {
-                $req['body'] = json_encode($body === [] && ($options['emptyObject'] ?? false) ? new \stdClass() : $body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+                // A stream, not a string: a failed request keeps its options in the exception trace, and a
+                // string body there would show connection keys and other secrets.
+                try {
+                    $json = json_encode($body === [] && ($options['emptyObject'] ?? false) ? new \stdClass() : $body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+                } catch (\JsonException) {
+                    // No previous, no value: the body can hold a connection key.
+                    throw new InvalidRequestError(sprintf('%s: the request body cannot be encoded as JSON (invalid UTF-8 in a value?).', $operationId));
+                }
+                $req['body'] = Utils::streamFor($json);
                 $req['headers']['Content-Type'] = 'application/json';
             }
             try {
@@ -485,7 +514,7 @@ final class Client
                     ($this->sleeper)($this->backoff($attempt, null));
                     continue;
                 }
-                throw new ApiError(0, 'network_error', 'Could not complete the request.', null, $operationId, $e, true);
+                throw new ApiError(0, 'network_error', 'Could not complete the request.', null, $operationId, self::transportCause($e), true);
             }
             $status = $res->getStatusCode();
             if ($status === 401 && !$renewed) {
@@ -511,6 +540,17 @@ final class Client
             }
             return [$status, $decoded];
         }
+    }
+
+    /**
+     * What an exception chain may carry from a failed transfer: the Guzzle class and its text with any
+     * query string removed. The Guzzle exception itself holds the request, and with it the body (connection
+     * keys, the password) and the Authorization header: it is never chained.
+     */
+    private static function transportCause(\Throwable $e): \RuntimeException
+    {
+        $text = (string) preg_replace('/\?\S*/', '', $e->getMessage());
+        return new \RuntimeException(sprintf('%s: %s', $e::class, $text));
     }
 
     /** @return array<string,string> */
@@ -678,7 +718,7 @@ final class Client
         if ($scheme === 'http' && in_array($host, ['localhost', '127.0.0.1', '::1'], true)) {
             return;
         }
-        throw new FilterError('baseUrl must be an https:// URL (http is accepted for localhost only).');
+        throw new InvalidRequestError('baseUrl must be an https:// URL (http is accepted for localhost only).');
     }
 
     /** @param array<string,string> $params */
@@ -687,7 +727,7 @@ final class Client
         return (string) preg_replace_callback('/\{(\w+)\}/', function (array $m) use ($params, $operationId): string {
             $v = $params[$m[1]] ?? null;
             if (!is_string($v) || $v === '') {
-                throw new FilterError(sprintf('%s needs %s.', $operationId, $m[1]));
+                throw new InvalidRequestError(sprintf('%s needs %s.', $operationId, $m[1]));
             }
             return rawurlencode($v);
         }, $template);
@@ -697,7 +737,7 @@ final class Client
      * @param array<string,mixed> $op
      * @param array<mixed> $body
      */
-    private function checkBody(string $operationId, array $op, array $body): void
+    private function checkBody(string $operationId, array $op, #[\SensitiveParameter] array $body): void
     {
         $allowed = $op['body'];
         if ($allowed === null || array_is_list($body) && $body !== []) {
@@ -705,7 +745,7 @@ final class Client
         }
         $unknown = array_diff(array_keys($body), $allowed);
         if ($unknown !== []) {
-            throw new FilterError(sprintf(
+            throw new InvalidRequestError(sprintf(
                 '%s does not accept the field(s) %s. Accepted: %s.',
                 $operationId,
                 implode(', ', $unknown),
@@ -715,6 +755,22 @@ final class Client
     }
 
     // ------------------------------------------------------------------ helpers for namespaces
+
+    /** @internal number of write requests attempted so far. */
+    public function writeCount(): int
+    {
+        return $this->writes;
+    }
+
+    /** The app address for page links: https only, trailing slash removed. */
+    private static function checkAppUrl(string $url): string
+    {
+        $parts = parse_url($url);
+        if (strtolower((string) ($parts['scheme'] ?? '')) !== 'https' || (string) ($parts['host'] ?? '') === '') {
+            throw new InvalidRequestError('appUrl must be an https:// URL.');
+        }
+        return rtrim($url, '/');
+    }
 
     /** @internal wait between connector status checks (uses the injected sleeper). */
     public function pause(float $seconds): void

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace IntelligenceCloud\Tests\Unit;
 
-use IntelligenceCloud\Exception\FilterError;
+use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Tests\Unit\Support\TestCase;
 
 final class FiltersAndPagingTest extends TestCase
@@ -17,8 +17,8 @@ final class FiltersAndPagingTest extends TestCase
         $ic = $this->scripted([]);
         try {
             $fn($ic);
-            self::fail('expected FilterError');
-        } catch (FilterError $e) {
+            self::fail('expected InvalidRequestError');
+        } catch (InvalidRequestError $e) {
             self::assertMatchesRegularExpression($pattern, $e->getMessage());
         }
         self::assertSame([], $this->history, 'nothing may be sent');

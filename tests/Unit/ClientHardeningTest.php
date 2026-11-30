@@ -9,7 +9,7 @@ use IntelligenceCloud\Auth\InMemoryTokenStore;
 use IntelligenceCloud\Auth\Tokens;
 use IntelligenceCloud\Client;
 use IntelligenceCloud\Exception\ApiError;
-use IntelligenceCloud\Exception\FilterError;
+use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Exception\PasswordExpiredError;
 use IntelligenceCloud\Exception\RateLimitError;
 use IntelligenceCloud\Exception\ValidationError;
@@ -22,8 +22,8 @@ final class ClientHardeningTest extends TestCase
         foreach (['http://app.example.com/api/v1', 'ftp://app.example.com', 'app.example.com/api/v1'] as $url) {
             try {
                 new Client('a@example.com', 'pw', $url);
-                self::fail('expected FilterError for ' . $url);
-            } catch (FilterError $e) {
+                self::fail('expected InvalidRequestError for ' . $url);
+            } catch (InvalidRequestError $e) {
                 self::assertStringContainsString('https', $e->getMessage());
             }
         }

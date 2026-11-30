@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace IntelligenceCloud\Lifecycle;
+namespace IntelligenceCloud\Accounts;
 
-/** The Seat customer's location. `$vertical` is a vertical id, or its key or name from listVerticals(). */
-final class LocationSpec
+/** A team's location. `$vertical` is a vertical id, or its key or name from `$ic->locations->listVerticals()`. */
+final class TeamSpec
 {
     public function __construct(
         public readonly string $name,

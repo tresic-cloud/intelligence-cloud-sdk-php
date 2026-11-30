@@ -6,7 +6,7 @@ namespace IntelligenceCloud\Api;
 
 use IntelligenceCloud\Api\Generated\CompaniesApiBase;
 use IntelligenceCloud\Client;
-use IntelligenceCloud\Exception\FilterError;
+use IntelligenceCloud\Exception\InvalidRequestError;
 
 /** Companies operations, plus read-merge-write product helpers and a name lookup. */
 final class CompaniesApi extends CompaniesApiBase
@@ -34,7 +34,7 @@ final class CompaniesApi extends CompaniesApiBase
         $cur = Client::unwrap($this->getCompany($companyId))['enabled_products'] ?? [];
         $keep = Mappings::merge($cur, [], $productKeys);
         if ($keep === []) {
-            throw new FilterError('A company keeps at least one product; the API ignores an empty list.');
+            throw new InvalidRequestError('A company keeps at least one product; the API ignores an empty list.');
         }
         return $this->updateCompany($companyId, ['enabled_products' => $keep]);
     }
