@@ -56,7 +56,7 @@ final class PdoDedupStore implements DedupStore
 
     public function add(string $key): void
     {
-        // An insert that ignores a conflict, so a repeat is not an error and, on PostgreSQL, does not abort a
+        // An insert that ignores a conflict, so a repeat is not an error and, on some databases, does not abort a
         // surrounding transaction. Other drivers: look first, then insert.
         $id = self::id($key);
         $now = gmdate('Y-m-d\TH:i:s\Z');

@@ -1131,7 +1131,7 @@ final class FakeApi
             return [200, self::page($rows)];
         });
         $this->route('POST', '/locations/([^/]+)/connectors', function ($req, $body, $q, $lid) use ($api) {
-            if (!in_array($body['type'], array_column(self::CONNECTOR_TYPES, 'key'), true)) {
+            if ($api->strict && !in_array($body['type'], array_column(self::CONNECTOR_TYPES, 'key'), true)) { // enum checks belong to strict mode
                 return [422, ['error' => ['code' => 'VALIDATION_ERROR', 'message' => 'unknown connector type']]];
             }
             $cid = Client::uuid4();

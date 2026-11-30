@@ -38,12 +38,12 @@ final class Dates
     }
 
     /**
-     * Parse an RFC 3339 date-time strictly: seconds, "T" (or "t"), "Z" or +-HH:MM, and a real calendar date and
+     * Parse an RFC 3339 date-time strictly: seconds, "T", "Z" or +-HH:MM, and a real calendar date and
      * time (2026-02-30 is refused, not moved to March). Returns null when it is not one.
      */
     public static function parseTimestamp(string $value): ?\DateTimeImmutable
     {
-        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(\.\d+)?([Zz]|[+-](\d{2}):(\d{2}))$/', $value, $m)) {
+        if (!preg_match('/\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-](\d{2}):(\d{2}))\z/', $value, $m)) {
             return null;
         }
         if (!checkdate((int) $m[2], (int) $m[3], (int) $m[1]) || (int) $m[4] > 23 || (int) $m[5] > 59 || (int) $m[6] > 59) {

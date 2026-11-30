@@ -237,6 +237,7 @@ final class Client
             $this->writes++;
         }
         $retrySafe = in_array($op['method'], ['GET', 'PUT', 'PATCH', 'DELETE'], true) || in_array($operationId, self::RETRY_SAFE_POST, true);
+        $options['fresh'] = !$retrySafe; // a write that must not be sent twice never rides a reused connection
         $options['redactErrors'] = in_array($operationId, self::REDACT_ERRORS, true);
         $options['requestedNumbers'] = $body !== null ? self::requestedNumbers($body) : [];
         $options['extensionConflict'] = in_array($operationId, self::EXTENSION_CONFLICT, true) || $options['requestedNumbers'] !== [];
@@ -419,7 +420,7 @@ final class Client
         $attempt = 0;
         while (true) {
             try {
-                $res = $this->exchange('POST', '/auth/refresh', [], ['refresh_token' => $refreshToken], [], 'refresh', false, false, true, true);
+                $res = $this->exchange('POST', '/auth/refresh', [], ['refresh_token' => $refreshToken], [], 'refresh', false, false, true, true, ['fresh' => true], false);
             } catch (NetworkError) {
                 return null;
             }
@@ -444,7 +445,7 @@ final class Client
         $body = ['email' => $this->email, 'password' => $this->password];
         $waited = false;
         while (true) {
-            $res = $this->exchange('POST', '/auth/login', [], $body, [], 'login', false, false, true, false);
+            $res = $this->exchange('POST', '/auth/login', [], $body, [], 'login', false, false, true, true, ['fresh' => true], true);
             if ($res->getStatusCode() === 429 && !$waited && $this->loginRateLimitWait > 0) {
                 // Wait once, but only when Retry-After fits the configured wait: a longer one fails at
                 // once with RateLimitError::$retryAfter instead of blocking first.
@@ -545,6 +546,7 @@ final class Client
         bool $idempotent,
         bool $onlyUnsent,
         array $options = [],
+        bool $retry5xx = true,
     ): ResponseInterface {
         $attempt = 0;
         $renewed = false;
@@ -569,7 +571,7 @@ final class Client
                 $this->renew($token);
                 continue;
             }
-            $retryable = ($status === 429 && $retry429) || ($status >= 500 && $idempotent && !$onlyUnsent);
+            $retryable = ($status === 429 && $retry429) || ($status >= 500 && $idempotent && $retry5xx);
             if ($retryable && $attempt < $this->maxRetries) {
                 $wait = $this->backoff($attempt, $res->getHeaderLine('Retry-After'));
                 if ($wait === null || !$this->wait($wait)) {
@@ -627,6 +629,11 @@ final class Client
         }
         if (isset($options['retryHeaders']) && ($options['attempt'] ?? 0) > 0) {
             $req['headers'] = $options['retryHeaders'] + $req['headers'];
+        }
+        if ($options['fresh'] ?? false) {
+            // libcurl silently resends a request on a new connection when a reused one is reset before
+            // the answer: for a request that must not be sent twice, every request opens its own.
+            $req['curl'] = [CURLOPT_FRESH_CONNECT => true, CURLOPT_FORBID_REUSE => true];
         }
         $failure = null;
         try {

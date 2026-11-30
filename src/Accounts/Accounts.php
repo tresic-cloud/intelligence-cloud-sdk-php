@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace IntelligenceCloud\Accounts;
 
 use IntelligenceCloud\Api\ConnectorsApi;
+use IntelligenceCloud\Internal\Text;
 use IntelligenceCloud\Api\Mappings;
 use IntelligenceCloud\Client;
 use IntelligenceCloud\Exception\AccountError;
@@ -84,7 +85,6 @@ final class Accounts
     /** @var list<array<string,mixed>>|null */
     private ?array $verticals = null;
     /** @var list<string>|null */
-    private ?array $connectorTypes = null;
 
     public function __construct(private readonly Client $c)
     {
@@ -222,7 +222,7 @@ final class Accounts
         if ($required && $v === '') {
             throw new InvalidRequestError($name . ' is required');
         }
-        if (mb_strlen($v) > 200) {
+        if (Text::length($v) > 200) {
             throw new InvalidRequestError($name . ': at most 200 characters');
         }
         return $v;
@@ -350,25 +350,13 @@ final class Accounts
         throw new InvalidRequestError(sprintf('Unknown vertical "%s": use an id or key from locations->listVerticals()', $vertical));
     }
 
-    /** The local checks, then the type against the API's list (one request, cached). */
+    /**
+     * The local checks only. The connector type is not checked against any list: the platform decides which
+     * types exist and adds new ones, so an unlisted type goes out as type plus settings.
+     */
     private function checkConnector(?ConnectorSpec $cs, bool $required = false): void
     {
         self::checkConnectorLocal($cs, $required);
-        if ($cs === null) {
-            return;
-        }
-        if ($this->connectorTypes === null) {
-            $rows = Client::unwrap($this->c->connectors->listConnectorTypes()) ?? [];
-            $this->connectorTypes = [];
-            foreach ($rows as $r) {
-                if (is_array($r) && !empty($r['key'])) {
-                    $this->connectorTypes[] = (string) $r['key'];
-                }
-            }
-        }
-        if (!in_array($cs->type, $this->connectorTypes, true)) {
-            throw new InvalidRequestError(sprintf('Unknown connector type "%s": one of [%s]', $cs->type, implode(', ', $this->connectorTypes)));
-        }
     }
 
     // ================================================================== small pure helpers

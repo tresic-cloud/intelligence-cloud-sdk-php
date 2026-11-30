@@ -25,7 +25,7 @@ use IntelligenceCloud\Webhook\DedupStore;
 use IntelligenceCloud\Webhook\Deduplicator;
 use IntelligenceCloud\Webhook\Webhooks;
 
-/** Delivery keys in Laravel's cache (a shared cache such as Redis, so every worker sees them). */
+/** Delivery keys in Laravel's cache (a cache store all workers share, so every worker sees them). */
 class CacheDedupStore implements DedupStore
 {
     public function has(string $key): bool

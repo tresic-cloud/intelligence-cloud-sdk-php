@@ -70,16 +70,21 @@ final class FiltersAndPagingTest extends TestCase
     public function testValueChecks(): void
     {
         $this->refused(fn ($ic) => $ic->calls->listCalls(['limit' => 101]), '/between 1 and 100/');
-        $this->refused(fn ($ic) => $ic->calls->listCalls(['status' => 'COMPLETED']), '/one of: completed/');
-        $this->refused(fn ($ic) => $ic->calls->listCalls(['sentiment' => 'angry']), '/crisis/');
         $this->refused(fn ($ic) => $ic->calls->listCalls(['has_open_tasks' => false]), '/only accepts true/');
         $this->refused(fn ($ic) => $ic->calls->listCalls(['search' => 'a']), '/at least 2 characters/');
-        $this->refused(fn ($ic) => $ic->insights->listTopicCalls('billing', ['sentiment' => 'very_negative']), '/positive, neutral, negative/');
         $this->refused(fn ($ic) => $ic->insights->getInsightsDashboard(['start' => '2026-11-01T00:00:00Z']), '/needs the "end" filter/');
         $this->refused(fn ($ic) => $ic->tasks->listTasks(['due_on' => '2026-11-01T00:00:00Z']), '/YYYY-MM-DD/');
         $this->refused(fn ($ic) => $ic->intelligence->searchCalls(phone: '2101', text: 'refund'), '/not both/');
         $this->refused(fn ($ic) => $ic->intelligence->searchCalls(text: 'a'), '/at least 2 characters/');
         $this->refused(fn ($ic) => $ic->calls->iterCalls(['bogus' => 1]), '/bogus/');
+    }
+
+    public function testEnumValuesAreNotCheckedByTheClient(): void
+    {
+        // the platform decides the allowed values and adds new ones: a value the spec does not list is sent
+        $ic = $this->scripted([self::login(), self::json(200, ['data' => ['summary' => [], 'calls' => []], 'meta' => []])]);
+        $ic->calls->listCalls(['status' => 'a_new_status', 'sentiment' => 'a_new_sentiment']);
+        self::assertTrue(true);
     }
 
     public function testUnknownBodyFieldIsRefused(): void

@@ -9,8 +9,8 @@ use IntelligenceCloud\Exception\WebhookPayloadError;
 /**
  * RFC 8785 (JSON Canonicalization Scheme): the text a delivery key is hashed from, the same in every SDK.
  *
- * - object keys sorted by UTF-16 code units; no whitespace; UTF-8 output;
- * - numbers are IEEE-754 doubles written as ECMAScript writes them (1.0 is 1, 1E2 is 100, -0 is 0,
+ * - object keys sorted by 16-bit code units; no whitespace; UTF-8 output;
+ * - numbers are 64-bit floating-point values written as ECMAScript writes them (1.0 is 1, 1E2 is 100, -0 is 0,
  *   1e21 is 1e+21, 1e-7 is 1e-7, 1e16 is 10000000000000000);
  * - strings carry only the mandatory escapes (", \, and control characters: \b \f \n \r \t, otherwise
  *   \u00xx in lower case); "/" and non-ASCII characters are written as they are.
@@ -177,7 +177,7 @@ final class CanonicalJson
     /** UTF-16BE bytes of a UTF-8 string: byte order is code unit order. */
     private static function utf16(string $s): string
     {
-        return (string) mb_convert_encoding($s, 'UTF-16BE', 'UTF-8');
+        return Text::utf16be($s);
     }
 
     /** @throws WebhookPayloadError */

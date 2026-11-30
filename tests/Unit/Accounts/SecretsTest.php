@@ -176,12 +176,15 @@ final class SecretsTest extends AccountsTestCase
         return is_object($v) ? get_class($v) : var_export($v, true);
     }
 
-    public function testUnknownTypeErrorShowsNoSecret(): void
+    public function testErrorFromAnUnlistedTypeShowsNoSecret(): void
     {
+        // a strict fake refuses the type on the server side (422): the stop carries no secret
+        $this->api = new \IntelligenceCloud\Tests\Unit\Support\FakeServer(strict: true);
+        $this->client = $this->faked($this->api);
         try {
             $this->client->accounts->createCustomer(self::specFor(self::secretSpec()));
-            self::fail('expected InvalidRequestError');
-        } catch (InvalidRequestError $e) {
+            self::fail('expected AccountError');
+        } catch (\IntelligenceCloud\Exception\AccountError $e) {
             $this->assertClean($this->everything($e), 'unknown connector type');
         }
     }

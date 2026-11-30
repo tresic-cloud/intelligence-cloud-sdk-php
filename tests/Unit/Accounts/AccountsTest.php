@@ -309,16 +309,13 @@ final class AccountsTest extends AccountsTestCase
         }
     }
 
-    public function testUnknownConnectorTypeIsRefusedBeforeAnyWrite(): void
+    public function testAnUnlistedConnectorTypeStillReachesTheRequest(): void
     {
+        // the platform decides which types exist: the SDK sends type plus settings and checks no list
         $bad = new ConnectorSpec('nosuchpbx', ['api_key' => 'K-SECRET']);
-        try {
-            $this->client->accounts->createCustomer(self::spec(['connector' => $bad]));
-            self::fail('expected InvalidRequestError');
-        } catch (InvalidRequestError $e) {
-            self::assertStringNotContainsString('K-SECRET', $e->getMessage() . $e->getTraceAsString());
-            self::assertSame([], $this->api->writes());
-        }
+        $this->client->accounts->createCustomer(self::spec(['connector' => $bad]));
+        self::assertSame(['nosuchpbx'], array_values(array_unique(array_column($this->api->connectors, 'type'))));
+        self::assertSame(0, $this->api->count('GET', '/connector-types'));
     }
 
     private function createStopsAtConnectors(Client $c, \IntelligenceCloud\Accounts\CustomerSpec $s): AccountError

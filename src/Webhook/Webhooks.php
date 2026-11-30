@@ -59,8 +59,10 @@ final class Webhooks
         foreach (['id' => 'string', 'call_type' => 'string', 'duration_seconds' => 'integer', 'call_date' => 'string'] as $k => $t) {
             self::requireType($call, $k, $t, 'call');
         }
-        if ($call['id'] === '') {
-            throw new WebhookPayloadError('The event has no call.id.');
+        foreach ([['call.id', $call['id']], ['location_id', $p['location_id']]] as [$name, $value]) {
+            if (!Ids::isPlain($value)) {
+                throw new WebhookPayloadError(sprintf("The event's %s is not an id of letters, digits, '-' and '_' (at most 128 characters).", $name));
+            }
         }
         $canonical = CanonicalJson::serialize(CanonicalJson::project($tree, SpecTables::WEBHOOKS['afterCallSummary']));
         return new AfterCallEvent(
@@ -124,7 +126,7 @@ final class Webhooks
         } else {
             $rawId = $body['id'] ?? null;
         }
-        $alertId = is_string($rawId) ? trim($rawId) : null;
+        $alertId = is_string($rawId) ? $rawId : null; // surrounding whitespace is refused, not trimmed
         if ($alertId === null || !Ids::isPlain($alertId)) {
             throw new WebhookPayloadError("The event has no valid alert id (letters, digits, '-' and '_', at most 128 characters).");
         }
@@ -252,7 +254,7 @@ final class Webhooks
         if ($ev instanceof FirstAlertEvent) {
             return sprintf('first_alert:%s:%s', $ev->alertId, self::canonicalHash($ev->canonical ?? CanonicalJson::serialize(CanonicalJson::fromArray($ev->raw))));
         }
-        return sprintf('%s:%s', $ev->type ?? 'None', self::canonicalHash($ev->canonical ?? CanonicalJson::serialize(CanonicalJson::fromArray($ev->raw))));
+        return sprintf('%s:%s', $ev->type ?? 'unknown', self::canonicalHash($ev->canonical ?? CanonicalJson::serialize(CanonicalJson::fromArray($ev->raw))));
     }
 
     /** @param AfterCallEvent|FirstAlertEvent|UnknownEvent|string|array<string,mixed> $item */

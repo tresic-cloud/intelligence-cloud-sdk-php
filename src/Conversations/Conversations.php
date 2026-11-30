@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace IntelligenceCloud\Conversations;
 
 use IntelligenceCloud\Client;
+use IntelligenceCloud\Internal\Text;
 use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Exception\WrongLoginError;
 use IntelligenceCloud\Intelligence\Intelligence;
@@ -58,7 +59,7 @@ final class Conversations
             return '***'; // not valid UTF-8: show nothing of it
         }
         $digits = (string) preg_replace('/\P{Nd}+/u', '', $number);
-        return mb_strlen($digits) <= 4 ? $number : '***' . mb_substr($digits, -4);
+        return Text::length($digits) <= 4 ? $number : '***' . Text::tail($digits, 4);
     }
 
     /** A name with any phone number in it (five or more digits) shown as "***" and its last four. */
@@ -72,7 +73,7 @@ final class Conversations
         }
         return preg_replace_callback('/\+?\p{Nd}[\p{Nd}\s().-]*\p{Nd}/u', static function (array $m): string {
             $digits = (string) preg_replace('/\P{Nd}+/u', '', $m[0]);
-            return mb_strlen($digits) >= 5 ? '***' . mb_substr($digits, -4) : $m[0];
+            return Text::length($digits) >= 5 ? '***' . Text::tail($digits, 4) : $m[0];
         }, $name);
     }
 
@@ -110,10 +111,10 @@ final class Conversations
 
     private static function id(string $value, string $name): string
     {
-        if (trim($value) === '' || mb_strlen($value) > 200) {
+        if ($value === '' || Text::length($value) > 200) {
             throw new InvalidRequestError($name . ': a non-empty id of at most 200 characters');
         }
-        return Ids::requirePath(trim($value), $name);
+        return Ids::requirePath($value, $name); // surrounding whitespace is refused, not trimmed
     }
 
     private static function checkTeam(TeamRef|string|null $team): void
@@ -630,8 +631,8 @@ final class Conversations
             [$kind, $item] = ['alert', $callOrAlert->id];
         } elseif ($callOrAlert instanceof FirstAlertEvent) {
             [$kind, $item] = ['alert', $callOrAlert->alertId];
-        } elseif (trim($callOrAlert) !== '') {
-            [$kind, $item] = ['call', trim($callOrAlert)];
+        } elseif ($callOrAlert !== '') {
+            [$kind, $item] = ['call', $callOrAlert];
         } else {
             throw new InvalidRequestError('reference: a CallBrief, an AlertBrief, a FirstAlertEvent or a call id');
         }

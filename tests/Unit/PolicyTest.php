@@ -256,7 +256,7 @@ final class PolicyTest extends TestCase
                     return self::jsonResponse(503, ['error' => ['code' => 'UNAVAILABLE']]);
                 }
                 if ($logins === 2) {
-                    return new ConnectException('down', $r, null, ['errno' => 7]);
+                    return new ConnectException('down', $r, null, self::CTX_NEVER_LEFT);
                 }
                 return self::signin();
             }
@@ -265,6 +265,22 @@ final class PolicyTest extends TestCase
         $c->account->getMe();
         self::assertSame(3, $logins);
         self::assertCount(2, $this->sleeps);
+    }
+
+    public function testSignInIsNotRetriedAfterATimeoutOnceTheRequestWasSent(): void
+    {
+        $logins = 0;
+        $c = $this->handled(function (RequestInterface $r) use (&$logins) {
+            $logins++;
+            return new ConnectException('slow', $r, null, self::CTX_REUSED_TIMEOUT);
+        });
+        try {
+            $c->login();
+            self::fail('expected NetworkError');
+        } catch (NetworkError $e) {
+            self::assertTrue($e->requestSent);
+        }
+        self::assertSame(1, $logins);
     }
 
     public function testSignIn429LongerThanTheWaitFailsAtOnce(): void
@@ -587,7 +603,7 @@ final class PolicyTest extends TestCase
             $timeouts[] = $o['timeout'];
             $connects[] = $o['connect_timeout'];
             $k->now += 25; // each attempt takes 25 s before failing
-            return new ConnectException('down', $r, null, ['errno' => 7]);
+            return new ConnectException('down', $r, null, self::CTX_NEVER_LEFT);
         }, ['sleeper' => $k->sleep, 'clock' => $k->clock, 'deadline' => 60.0, 'timeout' => 30.0, 'maxRetries' => 10]);
         try {
             $c->login();

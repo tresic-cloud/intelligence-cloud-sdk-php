@@ -45,7 +45,7 @@ composer config repositories.intelligence-cloud path vendor-src/php
 composer require intelligence-cloud/sdk:0.3.0
 ```
 
-Required extensions: `json`, `mbstring`, plus what Guzzle needs (`curl` recommended).
+Required extensions: `json`, plus what Guzzle needs (`curl` recommended).
 
 ## Credentials
 
@@ -183,11 +183,16 @@ $admin->accounts->activateAlerts($customer);   // once each team has a manager i
   reads the whole layout again if the teams or Management differ from the object by id or active state; it
   takes group and rule ids from a live listing of each team it touches, never from the object; and it
   refuses (`InvalidRequestError`) a `Customer` that carries a location its company does not have. A company
-  id makes the helper read the whole layout instead. A `Customer` you build yourself or restore from
+  id makes the helper read the whole layout instead. The cost is in "How many requests": one request for the location list the object is checked against, and two per team whose group and rule ids the helper uses. A `Customer` you build yourself or restore from
   serialized form holds only the values it was given (the helpers still read live as above).
 - **Checks first.** Every helper checks all its arguments before it sends anything, sign-in included. Bad
   input throws `InvalidRequestError` with no request made, so it costs no sign-in (sign-in is limited to
   5 a minute); a value of the wrong type is refused by PHP's own types, also before any request.
+  **Call the SDK from files that declare strict types** (`declare(strict_types=1);`): otherwise PHP converts
+  numbers and booleans to strings, and strings to numbers and booleans, before the SDK sees them (`123`
+  becomes the id `"123"`, `"0"` becomes `false`, `"5"` becomes the limit `5`), and the request is sent. The
+  SDK still refuses what it can detect afterwards: an id that is `"1"` or empty (a `true`) or a decimal such
+  as `"1.5"` (a float). Surrounding whitespace in an id is refused, not trimmed.
   `teams`, `userIds` and `phrases` take any iterable and read it once.
 - **Stops are reported.** A helper that fails part-way throws `AccountError` with `$step`,
   `$result` (so far) and the cause (`cause()` or `getPrevious()`). Run it again with the same input
@@ -379,7 +384,8 @@ at most once a day over a bounded date window.
 - **Test endpoints** (connector dry run, webhook tests) report only success and the HTTP status.
 - **Retries:** see [Retries](#retries).
 - **Checks first:** every helper of both layers checks its arguments before it signs in or sends
-  anything. Bad input throws `InvalidRequestError` with no request made.
+  anything. Bad input throws `InvalidRequestError` with no request made. This holds for what reaches the
+  SDK: a file without `declare(strict_types=1)` has its numbers and booleans converted by PHP first (see above).
 
 ### Retries
 
@@ -388,7 +394,7 @@ One policy, the same in every SDK:
 | Situation | What the client does |
 |---|---|
 | Network failure (no connection, timeout) or 5xx on a read, update, delete, or user create (which carries an idempotency key, reused on every try) | Retries up to `maxRetries` (3) times with exponential backoff and jitter: about 0.5, 1 and 2 seconds plus up to half again |
-| The same on sign-in | Retried the same way |
+| Sign-in | Retried after a failure that provably never left (see the table below) and after a 5xx. A timeout or reset **after the request was sent** is not retried: it throws `NetworkError` with `$requestSent` true |
 | Token renewal | The refresh token is sent again **only** after a 429 (the server did not use it) or after a network failure that provably never left this machine (see the table below). Any other outcome (a 5xx, a timeout after the request left, an unreadable answer) may have used it: it is never resent, and the client signs in instead. Sending a used refresh token ends every session of that login |
 | Network failure or 5xx on any other create | Not retried: the error is thrown, so nothing is created twice |
 | 429 with `Retry-After` within the limit (60 s; for sign-in, `loginRateLimitWait`, default 60 s) | Waits `Retry-After` (backoff when absent), then retries; sign-in waits once |
@@ -396,6 +402,13 @@ One policy, the same in every SDK:
 | 401 on a request | Renews the token once and retries |
 
 `Retry-After` is read as a number of seconds; any other form counts as absent.
+
+**Connections for writes.** A request that must not reach the server twice (sign-in, token renewal, and every
+create without an idempotency key) is sent on a connection of its own: the SDK sets `CURLOPT_FRESH_CONNECT` and
+`CURLOPT_FORBID_REUSE` for it. Without that, libcurl silently sends a request again on a new connection when a
+reused keep-alive connection is reset before the answer, so the server could see the same refresh token or the
+same create twice and the SDK would never know. **The cost is a new connection (and a TLS handshake) per write**;
+reads, updates and deletes keep reusing connections. Another Guzzle handler than cURL's ignores these options.
 
 **Which failures never left.** Guzzle and cURL report a failed transfer as an exception; the SDK reads
 the cURL error number from the handler context (`getHandlerContext()['errno']`):
@@ -779,16 +792,24 @@ function withCustomerLock(string $companyId, callable $fn): mixed
 withCustomerLock($companyId, fn () => $admin->accounts->addBaseUser($companyId, $person, $team, '2101'));
 ```
 
-Across several machines, use your database. With PostgreSQL, an advisory lock held for the length of a
-transaction:
+Across several machines, use a lock row in your database. Keep a table with one row per customer, for example
+`customer_locks(company_id PRIMARY KEY)`; insert the row if it is missing, then select it for update inside a
+transaction that wraps the helper call. A second process waits at the `SELECT ... FOR UPDATE` until the first
+commits or rolls back:
 
 ```php
-function withCustomerLockOnPostgres(PDO $pdo, string $companyId, callable $fn): mixed
+function withCustomerLockRow(PDO $pdo, string $companyId, callable $fn): mixed
 {
     $pdo->beginTransaction();
     try {
-        $pdo->prepare('SELECT pg_advisory_xact_lock(hashtext(?))')->execute(['ic-customer:' . $companyId]);
-        $result = $fn();                          // released when the transaction ends
+        // insert-if-missing, in your database's own syntax (a duplicate key is fine)
+        try {
+            $pdo->prepare('INSERT INTO customer_locks (company_id) VALUES (?)')->execute([$companyId]);
+        } catch (PDOException) {
+            // the row exists
+        }
+        $pdo->prepare('SELECT company_id FROM customer_locks WHERE company_id = ? FOR UPDATE')->execute([$companyId]);
+        $result = $fn();                          // the row stays locked until the transaction ends
         $pdo->commit();
         return $result;
     } catch (Throwable $e) {
@@ -798,29 +819,31 @@ function withCustomerLockOnPostgres(PDO $pdo, string $companyId, callable $fn): 
 }
 ```
 
-With MySQL use `SELECT GET_LOCK(?, 60)` and `RELEASE_LOCK(?)` around the call. For a new customer, lock on a
+Run the insert as its own short statement, committed before the locking transaction, if your database aborts a
+transaction after a failed statement. For a new customer, lock on a
 key you already have (your own account id) until `createCustomer` returns and you have stored `companyId`.
 
 ## How many requests
 
 Measured against `IntelligenceCloud\Testing\FakeApi` with a fresh client (one `GET /me` included, sign-in not
-counted); `tests/Unit/RequestCountsTest.php` pins these numbers. Every helper that is given a `Customer` makes one
-extra read (the company's location list) and takes group and rule ids from a live listing of each team it
-touches (two reads per team); the counts include that.
+counted); `tests/Unit/RequestCountsTest.php` pins these numbers.
 The published limits are **5 requests a second per user, bursts of 20, and 50,000 a day per company**.
 
 | Helper | 1-team customer | 10-team customer |
 |---|---|---|
-| `createCustomer` (first run, one team) | 35 | 35 |
-| `addTeam` (the 2nd team; the 10th team) | n/a | 25; 25 |
-| `createCustomer`, re-run | 19 | 19 |
+| `createCustomer` (first run, one team) | 34 | 34 |
+| `addTeam` (the 2nd team; the 10th team) | n/a | 24; 24 |
+| `createCustomer`, re-run | 18 | 18 |
 | `addBaseUser` (customer passed as a company id) | 36 | 90 |
 | `addBaseManager` (on every team) | 33 | 168 |
 | `activateAlerts` | 18 | 117 |
+| `activateAlerts` (customer passed as a company id) | 25 | 142 |
+| `syncLines` (dry run) | 12 | 57 |
+| `licenseReport` | 10 | 37 |
 | `calls` (one page) | 2 | 2 |
 | `brief` | 3 | 3 |
 
-The counts assume two Base Users per team and one manager, a connector that settles at its first check, and
+A helper given a `Customer` object adds one request (the location list it checks the object against) and two per team whose group and rule ids it uses (live listings). The counts assume two Base Users per team and one manager, a connector that settles at its first check, and
 the customer passed as an object to `addTeam`, `addBaseManager` and `activateAlerts` (a company id adds the
 layout read instead of the location-list read). **Each further 10
 seconds a new connector takes to settle adds one request per connector** (one status check). At 5 a second a

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace IntelligenceCloud\Intelligence;
 
 use IntelligenceCloud\Api\Mappings;
+use IntelligenceCloud\Internal\Text;
 use IntelligenceCloud\Client;
 use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Exception\FrontlineRequiredError;
@@ -196,7 +197,10 @@ final class Intelligence
      */
     public function getAlert(string $alertId, bool $withCall = false): ?array
     {
-        $id = strtolower(self::text($alertId, 'alertId'));
+        if (Text::length($alertId) > 200) {
+            throw new InvalidRequestError('alertId: at most 200 characters');
+        }
+        $id = strtolower($alertId); // whitespace around it is refused by the UUID check
         if (!Query::isUuid($id)) {
             throw new InvalidRequestError('getAlert needs an alert id (UUID).');
         }
@@ -471,7 +475,7 @@ final class Intelligence
             throw new InvalidRequestError($name . ': a string');
         }
         $v = trim($value);
-        if ($v === '' || mb_strlen($v) > 200) {
+        if ($v === '' || Text::length($v) > 200) {
             throw new InvalidRequestError($name . ': 1 to 200 characters');
         }
         return $v;
@@ -488,10 +492,10 @@ final class Intelligence
             return null;
         }
         $term = trim($term);
-        if (mb_strlen($term) < 2) {
+        if (Text::length($term) < 2) {
             throw new InvalidRequestError('Search terms need at least 2 characters (shorter ones are ignored by the API).');
         }
-        if (mb_strlen($term) > 200) {
+        if (Text::length($term) > 200) {
             throw new InvalidRequestError('Search terms: at most 200 characters.');
         }
         return $term;

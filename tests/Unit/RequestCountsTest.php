@@ -23,13 +23,16 @@ final class RequestCountsTest extends TestCase
 {
     /** helper => [1-team customer, 10-team customer] */
     private const EXPECTED = [
-        'create_customer' => [35, 35],
-        'add_team (2nd team)' => [null, 25],
-        'add_team (10th team)' => [null, 25],
-        'create_customer, re-run' => [19, 19],
+        'create_customer' => [34, 34],
+        'add_team (2nd team)' => [null, 24],
+        'add_team (10th team)' => [null, 24],
+        'create_customer, re-run' => [18, 18],
         'add_base_user' => [36, 90],
         'add_base_manager (every team)' => [33, 168],
         'activate_alerts' => [18, 117],
+        'activate_alerts (company id)' => [25, 142],
+        'sync_lines' => [12, 57],
+        'license_report' => [10, 37],
         'calls (one page)' => [2, 2],
         'brief' => [3, 3],
     ];
@@ -85,6 +88,16 @@ final class RequestCountsTest extends TestCase
         $start = count($api->requests);
         $api->client(role: 'admin')->accounts->activateAlerts($seeded->customer);
         $out['activate_alerts'] = count($api->requests) - $start;
+
+        $start = count($api->requests);
+        $api->client(role: 'admin')->accounts->activateAlerts($seeded->companyId());
+        $out['activate_alerts (company id)'] = count($api->requests) - $start;
+        $start = count($api->requests);
+        $api->client(role: 'admin')->accounts->syncLines($seeded->customer, dryRun: true);
+        $out['sync_lines'] = count($api->requests) - $start;
+        $start = count($api->requests);
+        $api->client(role: 'admin')->accounts->licenseReport($seeded->customer);
+        $out['license_report'] = count($api->requests) - $start;
 
         $ids = $api->seedCalls(3);
         $start = count($api->requests);
