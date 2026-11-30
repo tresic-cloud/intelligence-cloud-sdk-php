@@ -690,7 +690,7 @@ final class Client
     private static function retryAfterSeconds(ResponseInterface $res): ?float
     {
         $v = $res->getHeaderLine('Retry-After');
-        return preg_match('/\A[0-9]+(\.[0-9]+)?\z/', $v) === 1 ? (float) $v : null;
+        return preg_match('/\A[0-9]{1,9}(\.[0-9]+)?\z/', $v) === 1 ? (float) $v : null;
     }
 
     /**
@@ -699,7 +699,7 @@ final class Client
      */
     private function backoff(int $attempt, ?string $retryAfter): ?float
     {
-        if ($retryAfter !== null && preg_match('/\A[0-9]+(\.[0-9]+)?\z/', $retryAfter) === 1) {
+        if ($retryAfter !== null && preg_match('/\A[0-9]{1,9}(\.[0-9]+)?\z/', $retryAfter) === 1) {
             $wait = (float) $retryAfter;
             return $wait > self::MAX_RETRY_AFTER ? null : $wait;
         }

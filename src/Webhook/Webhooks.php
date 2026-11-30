@@ -85,7 +85,7 @@ final class Webhooks
         $ok = match ($type) {
             'string' => is_string($v),
             'boolean' => is_bool($v),
-            'integer' => is_int($v),
+            'integer' => is_int($v) || (is_float($v) && is_finite($v) && floor($v) === $v),
             'object' => is_array($v) && ($v === [] || !array_is_list($v)),
             default => false,
         };
@@ -201,6 +201,17 @@ final class Webhooks
     }
 
     // ------------------------------------------------------------------ keys
+
+    /**
+     * The RFC 8785 (JSON Canonicalization Scheme) text of a JSON document: keys sorted as the RFC orders them,
+     * numbers as ECMAScript writes them, only the mandatory string escapes, no whitespace. The text
+     * a delivery key is hashed from, the same in every SDK. Throws WebhookPayloadError for invalid UTF-8,
+     * lone surrogates, duplicate keys and numbers that are not finite.
+     */
+    public static function canonicalJson(string $json): string
+    {
+        return CanonicalJson::serialize(CanonicalJson::decode($json));
+    }
 
     /**
      * The key to store a delivery under: the call id for an After Call event, the alert id for a First

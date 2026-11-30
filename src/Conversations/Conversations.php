@@ -110,8 +110,8 @@ final class Conversations
 
     private static function id(string $value, string $name): string
     {
-        if (trim($value) === '') {
-            throw new InvalidRequestError($name . ': a non-empty id');
+        if (trim($value) === '' || mb_strlen($value) > 200) {
+            throw new InvalidRequestError($name . ': a non-empty id of at most 200 characters');
         }
         return Ids::requirePath(trim($value), $name);
     }
@@ -471,10 +471,7 @@ final class Conversations
     public function callerHistory(string $number, int $limit = 10): array
     {
         $limit = self::limit($limit, self::MAX_HISTORY);
-        if (trim($number) === '') {
-            throw new InvalidRequestError('number is required');
-        }
-        $term = Intelligence::searchTerm($number, null);
+        $term = Intelligence::searchTerm($number, null); // 2 to 200 characters
         [$start, $end] = $this->window(null, null, null, self::MAX_WINDOW_DAYS);
         $this->requireUser();
         $rows = $this->pages(fn (int $n, ?string $cur) => $this->c->calls->listCalls([

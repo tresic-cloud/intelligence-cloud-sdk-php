@@ -13,6 +13,7 @@ final class CustomerDraft
     /** @var list<string> */
     public array $pending = [];
     public ?string $ssoDomainId = null;
+    public ?\DateTimeImmutable $refreshedAt = null;
     /** @var array{name:?string,value:?string}|null */
     public ?array $ssoTxtRecord = null;
     /** @var list<string> */
@@ -35,13 +36,14 @@ final class CustomerDraft
             'ssoTxtRecord' => $this->ssoTxtRecord,
             'created' => $this->created,
             'existing' => $this->existing,
+            'refreshedAt' => $this->refreshedAt,
         ];
     }
 
     public function freeze(): Customer
     {
         $f = $this->fields();
-        return new Customer($this->companyId, $f['management'], $f['teams'], $f['pending'], $f['ssoDomainId'], $f['ssoTxtRecord'], $f['created'], $f['existing'], $this);
+        return new Customer($this->companyId, $f['management'], $f['teams'], $f['pending'], $f['ssoDomainId'], $f['ssoTxtRecord'], $f['created'], $f['existing'], $this, $f['refreshedAt']);
     }
 
     /** Take the layout of a freshly read draft (management, teams, pending, SSO), keeping this draft's created and existing lists. */
@@ -52,6 +54,7 @@ final class CustomerDraft
         $this->pending = $fresh->pending;
         $this->ssoDomainId = $fresh->ssoDomainId;
         $this->ssoTxtRecord = $fresh->ssoTxtRecord;
+        $this->refreshedAt = $fresh->refreshedAt;
     }
 
     /** A draft from a Customer that has none (one built by hand, or restored from storage). */
@@ -76,6 +79,7 @@ final class CustomerDraft
         $d->ssoTxtRecord = $c->ssoTxtRecord;
         $d->created = $c->created;
         $d->existing = $c->existing;
+        $d->refreshedAt = $c->refreshedAt;
         return $d;
     }
 }

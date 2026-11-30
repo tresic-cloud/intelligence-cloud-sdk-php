@@ -29,9 +29,9 @@ final class FakeServer
     private const ALIASES = ['role' => 'role'];
     private readonly FakeApi $fake;
 
-    public function __construct(string $connectorOutcome = 'active', string $role = 'reseller_admin')
+    public function __construct(string $connectorOutcome = 'active', string $role = 'reseller_admin', bool $strict = false)
     {
-        $this->fake = new FakeApi($connectorOutcome, $role === 'reseller_admin' ? 'admin' : ($role === 'frontline_user' ? 'user' : $role));
+        $this->fake = new FakeApi($connectorOutcome, $role === 'reseller_admin' ? 'admin' : ($role === 'frontline_user' ? 'user' : $role), $strict);
     }
 
     public function api(): FakeApi

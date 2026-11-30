@@ -27,6 +27,7 @@ namespace IntelligenceCloud\Accounts;
  * @property-read array{name:?string,value:?string}|null $ssoTxtRecord the customer's DNS record for the SSO domain
  * @property-read list<string> $created
  * @property-read list<string> $existing
+ * @property-read \DateTimeImmutable|null $refreshedAt when the layout was last read or checked against the live location list
  */
 final class Customer implements \JsonSerializable
 {
@@ -50,9 +51,10 @@ final class Customer implements \JsonSerializable
         array $created = [],
         array $existing = [],
         private readonly ?CustomerDraft $live = null,
+        ?\DateTimeImmutable $refreshedAt = null,
     ) {
         $this->values = ['management' => $management, 'teams' => $teams, 'pending' => $pending, 'ssoDomainId' => $ssoDomainId,
-            'ssoTxtRecord' => $ssoTxtRecord, 'created' => $created, 'existing' => $existing];
+            'ssoTxtRecord' => $ssoTxtRecord, 'created' => $created, 'existing' => $existing, 'refreshedAt' => $refreshedAt];
     }
 
     /** @internal the layout the helpers keep current */
@@ -111,6 +113,6 @@ final class Customer implements \JsonSerializable
         (function () use ($data): void {
             $this->companyId = (string) $data['companyId'];
         })->call($this);
-        $this->values = array_intersect_key($data, array_flip(['management', 'teams', 'pending', 'ssoDomainId', 'ssoTxtRecord', 'created', 'existing']));
+        $this->values = array_intersect_key($data, array_flip(['management', 'teams', 'pending', 'ssoDomainId', 'ssoTxtRecord', 'created', 'existing', 'refreshedAt']));
     }
 }

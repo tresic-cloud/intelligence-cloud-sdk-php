@@ -18,6 +18,7 @@
     "require": {
         "php": ">=8.2",
         "ext-json": "*",
+        "ext-mbstring": "*",
         "guzzlehttp/guzzle": "^7.5"
     },
     "require-dev": {

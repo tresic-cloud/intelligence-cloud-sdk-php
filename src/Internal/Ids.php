@@ -22,8 +22,8 @@ final class Ids
      */
     public static function isPathSafe(mixed $value): bool
     {
-        return is_string($value) && $value !== '' && $value !== '.' && $value !== '..' && strlen($value) <= 128
-            && preg_match('/[\/\\\\?#%\s\x00-\x1f\x7f]/', $value) !== 1;
+        return is_string($value) && $value !== '' && $value !== '.' && $value !== '..'
+            && preg_match('/\A[^\/\\\\?#%\s\x00-\x1f\x{7f}-\x{9f}]{1,128}\z/u', $value) === 1;
     }
 
     /** @throws InvalidRequestError */

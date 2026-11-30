@@ -15,21 +15,21 @@ use PHPUnit\Framework\TestCase;
 /**
  * Pins how many requests the common helpers make, measured against the public fake (sign-in not
  * counted; every measurement uses a fresh client, so GET /me is included). The README's "How many
- * requests" table quotes these numbers: change both together. Since the passed-Customer rule (one live
- * location read per helper, and group and rule ids taken from a live listing of each team touched) these
- * counts are PHP's own; they are pinned here until the Python SDK publishes its table for the same rule.
+ * requests" table quotes these numbers: change both together. They are the same numbers the Python SDK
+ * pins for the same rule (one live location read per helper, and group and rule ids taken from a live
+ * listing of each team touched).
  */
 final class RequestCountsTest extends TestCase
 {
     /** helper => [1-team customer, 10-team customer] */
     private const EXPECTED = [
         'create_customer' => [35, 35],
-        'add_team (2nd team)' => [null, 24],
-        'add_team (10th team)' => [null, 24],
+        'add_team (2nd team)' => [null, 25],
+        'add_team (10th team)' => [null, 25],
         'create_customer, re-run' => [19, 19],
         'add_base_user' => [36, 90],
-        'add_base_manager (every team)' => [32, 158],
-        'activate_alerts' => [17, 107],
+        'add_base_manager (every team)' => [33, 168],
+        'activate_alerts' => [18, 117],
         'calls (one page)' => [2, 2],
         'brief' => [3, 3],
     ];

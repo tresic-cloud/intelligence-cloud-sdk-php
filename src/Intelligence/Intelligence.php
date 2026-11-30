@@ -196,7 +196,7 @@ final class Intelligence
      */
     public function getAlert(string $alertId, bool $withCall = false): ?array
     {
-        $id = strtolower(trim($alertId));
+        $id = strtolower(self::text($alertId, 'alertId'));
         if (!Query::isUuid($id)) {
             throw new InvalidRequestError('getAlert needs an alert id (UUID).');
         }
@@ -310,6 +310,7 @@ final class Intelligence
         ?int $limit = null,
         ?string $cursor = null,
     ): Page {
+        Ids::requirePath($slug, 'slug');
         $this->requireFrontline();
         $f = self::compact(['date_from' => $dateFrom, 'date_to' => $dateTo, 'sentiment' => $sentiment, 'outcome' => $outcome,
             'search' => self::searchTerm(null, $search), 'location_id' => $locationIds, 'company_id' => $companyId]);
@@ -330,6 +331,7 @@ final class Intelligence
         array|string|null $locationIds = null,
         ?string $companyId = null,
     ): \Generator {
+        Ids::requirePath($slug, 'slug');
         $this->requireFrontline();
         $f = self::compact(['date_from' => $dateFrom, 'date_to' => $dateTo, 'sentiment' => $sentiment, 'outcome' => $outcome,
             'search' => self::searchTerm(null, $search), 'location_id' => $locationIds, 'company_id' => $companyId]);
@@ -423,6 +425,12 @@ final class Intelligence
         if (is_string($numbers)) {
             $numbers = [$numbers];
         }
+        foreach ((array) $numbers as $n) {
+            self::text($n, 'numbers');
+        }
+        if ($alertName !== null) {
+            $alertName = self::text($alertName, 'alertName');
+        }
         return self::compact([
             'keyword' => $alertName, 'numbers' => $numbers, 'search' => self::searchTerm(null, $text), 'sentiment' => $sentiment,
             'date_from' => $dateFrom, 'date_to' => $dateTo, 'location_id' => $locationIds, 'topic' => $topic, 'company_id' => $companyId,
@@ -456,6 +464,19 @@ final class Intelligence
         return $filters;
     }
 
+    /** A free-text or number argument: a real string of 1 to 200 characters once trimmed. */
+    private static function text(mixed $value, string $name): string
+    {
+        if (!is_string($value)) {
+            throw new InvalidRequestError($name . ': a string');
+        }
+        $v = trim($value);
+        if ($v === '' || mb_strlen($v) > 200) {
+            throw new InvalidRequestError($name . ': 1 to 200 characters');
+        }
+        return $v;
+    }
+
     /** @internal */
     public static function searchTerm(?string $phone, ?string $text): ?string
     {
@@ -469,6 +490,9 @@ final class Intelligence
         $term = trim($term);
         if (mb_strlen($term) < 2) {
             throw new InvalidRequestError('Search terms need at least 2 characters (shorter ones are ignored by the API).');
+        }
+        if (mb_strlen($term) > 200) {
+            throw new InvalidRequestError('Search terms: at most 200 characters.');
         }
         return $term;
     }

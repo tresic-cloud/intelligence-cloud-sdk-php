@@ -278,8 +278,10 @@ final class FakeApi
      * "reused_timeout" (a timeout after the request was written on a connection that was already open:
      * its connect time is 0, but the request left), or "undecodable" (an answer that cannot be read). A
      * renewal that fails with a network failure other than "connect" has used its refresh token. A
-     * renewal that fails with a status answers before the token is used (a 429 always does), unless
-     * `$afterRotation` is true: then the platform rotated the token and the gateway failed after it.
+     * renewal that fails with a status answers before the token is used. A status failure comes before the
+     * platform acts by default (nothing was written, no token used); with `$afterProcessing` true the platform
+     * processes the request first (the write happens, the refresh token is rotated) and the gateway then
+     * answers with the status. A 429 always comes before.
      *
      * The network failures are Guzzle exceptions as a real transfer would raise them, with the cURL
      * error number and transfer figures in the handler context: connect is a ConnectException with errno 7
@@ -289,7 +291,7 @@ final class FakeApi
      * pretransfer time (an open connection: the request left); undecodable is a RequestException with
      * errno 61 (the answer could not be decoded).
      */
-    public function failNext(?int $status = null, ?string $network = null, ?string $method = null, ?string $path = null, ?float $retryAfter = null, bool $afterRotation = false): void
+    public function failNext(?int $status = null, ?string $network = null, ?string $method = null, ?string $path = null, ?float $retryAfter = null, bool $afterProcessing = false): void
     {
         if (($status === null) === ($network === null)) {
             throw new \InvalidArgumentException('failNext: give status or network');
@@ -298,7 +300,7 @@ final class FakeApi
             throw new \InvalidArgumentException('network: one of ' . implode(', ', self::NETWORK_FAILURES));
         }
         $this->nextFailures[] = ['status' => $status, 'network' => $network, 'method' => $method,
-            'path' => $path !== null ? '#^' . $path . '$#' : null, 'retry_after' => $retryAfter, 'after' => $afterRotation];
+            'path' => $path !== null ? '#^' . $path . '$#' : null, 'retry_after' => $retryAfter, 'after' => $afterProcessing];
     }
 
     /** Every request fails as if there were no network (the client throws a network error). */
@@ -545,7 +547,7 @@ final class FakeApi
                 $issued = $this->issue($owner[0], $owner[1]);
             }
             if ($failure !== null) {
-                return $this->failureResponse($failure, $req); // the token is used already (a network failure after sending, or afterRotation)
+                return $this->failureResponse($failure, $req); // the token is used already (a network failure after sending, or afterProcessing)
             }
             if ($owner === null) {
                 return $this->error(401, 'UNAUTHORIZED', 'Invalid refresh token');
@@ -561,8 +563,11 @@ final class FakeApi
         }
         $this->requestRole = $this->access[$token][0];
         $this->requests[] = new FakeRequest($method, $path, $query, is_array($body) ? Secrets::mask($body) : $body, $opId);
-        if ($failure !== null) {
-            return $this->failureResponse($failure, $req);
+        $failAfter = false;
+        if ($failure !== null && $failure['network'] === null && $failure['after'] && (int) $failure['status'] !== 429) {
+            $failAfter = true; // processed first, then the gateway fails (afterProcessing)
+        } elseif ($failure !== null) {
+            return $this->failureResponse($failure, $req); // before the platform acts
         }
         if ($method !== 'GET' && $this->fail !== null) {
             [$left, $status] = $this->fail;
@@ -578,6 +583,9 @@ final class FakeApi
                     $out = $fn($req, $body, $query, ...array_slice($mm, 1));
                 } catch (\OutOfBoundsException) {
                     return $this->error(404, 'NOT_FOUND', 'Not found');
+                }
+                if ($failAfter) {
+                    return $this->failureResponse($failure, $req);
                 }
                 if ($out instanceof Response) {
                     return $out;
@@ -656,9 +664,6 @@ final class FakeApi
                 }
                 foreach ($body as $name => $value) {
                     $field = $rules['fields'][$name] ?? [];
-                    if ($opId === 'createConnector' && $name === 'type') {
-                        unset($field['enum']); // the fake accepts the types of its own list (netsapiens, examplepbx)
-                    }
                     $problem = self::valueProblem($field, $value, true);
                     if ($problem !== null) {
                         return $this->error(422, 'VALIDATION_ERROR', "$name: $problem");
@@ -671,7 +676,8 @@ final class FakeApi
 
     private static function formatProblem(?string $fmt, string $value): ?string
     {
-        if ($fmt === 'uuid' && !Ids::isUuid($value)) {
+        // a canonical hyphenated UUID, all lower case or all upper case (mixed case is refused)
+        if ($fmt === 'uuid' && preg_match('/\A(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})\z/', $value) !== 1) {
             return 'not a UUID';
         }
         if ($fmt === 'date-time' && Dates::parseTimestamp($value) === null) {

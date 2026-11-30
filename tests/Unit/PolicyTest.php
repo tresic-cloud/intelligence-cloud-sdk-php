@@ -446,7 +446,7 @@ final class PolicyTest extends TestCase
 
     public function testTheFakeCatchesRefreshTokenReuse(): void
     {
-        foreach ([['status' => 502, 'afterRotation' => true], ['status' => 503, 'afterRotation' => true], ['network' => 'read_timeout'], ['network' => 'write_timeout'], ['network' => 'reused_timeout'], ['network' => 'undecodable']] as $failure) {
+        foreach ([['status' => 502, 'afterProcessing' => true], ['status' => 503, 'afterProcessing' => true], ['network' => 'read_timeout'], ['network' => 'write_timeout'], ['network' => 'reused_timeout'], ['network' => 'undecodable']] as $failure) {
             $api = new FakeApi();
             $api->seedCalls(1);
             $me = $api->client(role: 'user');

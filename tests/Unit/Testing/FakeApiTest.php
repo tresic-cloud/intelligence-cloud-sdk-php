@@ -261,11 +261,11 @@ final class FakeApiTest extends TestCase
         self::assertSame($used, in_array('refresh_reused', array_column($api->authLog(), 0), true));
     }
 
-    /** @return array<string,array{0:int,1:bool,2:bool}> status, afterRotation, whether the token was used */
+    /** @return array<string,array{0:int,1:bool,2:bool}> status, afterProcessing, whether the token was used */
     public static function statusOnRefresh(): array
     {
         return ['503 before processing (the default)' => [503, false, false], '503 after the token was rotated' => [503, true, true],
-            '429 always before' => [429, false, false], '429 even with afterRotation' => [429, true, false]];
+            '429 always before' => [429, false, false], '429 even with afterProcessing' => [429, true, false]];
     }
 
     #[DataProvider('statusOnRefresh')]
@@ -274,7 +274,7 @@ final class FakeApiTest extends TestCase
         $api = new FakeApi();
         $http = $this->raw($api);
         $login = json_decode((string) $http->post('/auth/login', ['json' => ['email' => 'a@example.com', 'password' => 'pw']])->getBody(), true);
-        $api->failNext(status: $status, path: '/auth/refresh', afterRotation: $after);
+        $api->failNext(status: $status, path: '/auth/refresh', afterProcessing: $after);
         self::assertSame($status, $http->post('/auth/refresh', ['json' => ['refresh_token' => $login['refresh_token']]])->getStatusCode());
         self::assertSame($used ? 401 : 200, $http->post('/auth/refresh', ['json' => ['refresh_token' => $login['refresh_token']]])->getStatusCode());
         self::assertSame($used, in_array('refresh_reused', array_column($api->authLog(), 0), true));

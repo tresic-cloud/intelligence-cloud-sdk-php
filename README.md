@@ -45,7 +45,7 @@ composer config repositories.intelligence-cloud path vendor-src/php
 composer require intelligence-cloud/sdk:0.3.0
 ```
 
-Required extensions: `json`, plus what Guzzle needs (`curl` recommended).
+Required extensions: `json`, `mbstring`, plus what Guzzle needs (`curl` recommended).
 
 ## Credentials
 
@@ -812,11 +812,11 @@ The published limits are **5 requests a second per user, bursts of 20, and 50,00
 | Helper | 1-team customer | 10-team customer |
 |---|---|---|
 | `createCustomer` (first run, one team) | 35 | 35 |
-| `addTeam` (the 2nd team; the 10th team) | n/a | 24; 24 |
+| `addTeam` (the 2nd team; the 10th team) | n/a | 25; 25 |
 | `createCustomer`, re-run | 19 | 19 |
 | `addBaseUser` (customer passed as a company id) | 36 | 90 |
-| `addBaseManager` (on every team) | 32 | 158 |
-| `activateAlerts` | 17 | 107 |
+| `addBaseManager` (on every team) | 33 | 168 |
+| `activateAlerts` | 18 | 117 |
 | `calls` (one page) | 2 | 2 |
 | `brief` | 3 | 3 |
 

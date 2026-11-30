@@ -14,6 +14,7 @@ use IntelligenceCloud\Exception\ConnectorError;
 use IntelligenceCloud\Exception\ExtensionMappingError;
 use IntelligenceCloud\Exception\IntelligenceCloudError;
 use IntelligenceCloud\Exception\InvalidRequestError;
+use IntelligenceCloud\Exception\NotFoundError;
 use IntelligenceCloud\Exception\ValidationError;
 use IntelligenceCloud\Exception\WrongLoginError;
 use IntelligenceCloud\Internal\Ids;
@@ -142,12 +143,16 @@ final class Accounts
     {
         $all = [];
         $active = [];
-        foreach ($this->c->locations->iterCompanyLocations($d->companyId) as $row) {
-            $id = (string) $row['id'];
-            $all[$id] = true;
-            if ($row['is_active'] ?? true) {
-                $active[] = $id;
+        try {
+            foreach ($this->c->locations->iterCompanyLocations($d->companyId) as $row) {
+                $id = (string) $row['id'];
+                $all[$id] = true;
+                if ($row['is_active'] ?? true) {
+                    $active[] = $id;
+                }
             }
+        } catch (NotFoundError) {
+            throw new InvalidRequestError("This Customer's company is not visible to this login");
         }
         $have = array_map(static fn (TeamDraft $t) => $t->locationId, $this->locations($d));
         foreach ($have as $id) {
@@ -162,25 +167,31 @@ final class Accounts
         if ($a !== $h) {
             $d->replaceLayoutFrom($this->readLayout($d->companyId));
         }
+        $d->refreshedAt = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
     }
 
-    /** Group and rule ids from a live listing of the team, never from the object. */
-    private function refreshTeam(TeamDraft $team): void
+    /**
+     * Read the team's groups and rules now (a live listing, as getCustomer does) and put their ids on the
+     * team; never take them from the object. Throws InvalidRequestError when a group in $need (Team group
+     * field names) is missing.
+     *
+     * @param list<string> $need
+     */
+    private function live(TeamDraft $team, array $need = []): TeamDraft
     {
-        $byName = [];
-        foreach ($this->c->groups->iterUserGroups($team->locationId) as $g) {
-            $byName[(string) ($g['group_name'] ?? '')] = (string) $g['id'];
+        $fresh = $this->readTeam($team->locationId, $team->name, $team->kind);
+        $team->groups = $fresh->groups;
+        $team->rules = $fresh->rules;
+        $missing = [];
+        foreach ($need as $f) {
+            if ($team->group($f) === null) {
+                $missing[] = self::TEAM_GROUPS[$f];
+            }
         }
-        foreach (self::TEAM_GROUPS as $f => $gname) {
-            $team->groups[$f] = $byName[$gname] ?? null;
+        if ($missing !== []) {
+            throw new InvalidRequestError(sprintf('%s: group %s is missing; run createCustomer (or addTeam) again to restore the layout', $team->name, implode(', ', $missing)));
         }
-        $rules = [];
-        foreach ($this->c->firstAlert->iterAlertRules($team->locationId) as $r) {
-            $rules[(string) ($r['name'] ?? '')] = (string) $r['id'];
-        }
-        foreach (self::RULES as $key => $d) {
-            $team->rules[$key] = $rules[$d['name']] ?? null;
-        }
+        return $team;
     }
 
     /** The layout the helpers keep current for this Customer, or one built from its fields. */
@@ -210,6 +221,9 @@ final class Accounts
         $v = trim($value);
         if ($required && $v === '') {
             throw new InvalidRequestError($name . ' is required');
+        }
+        if (mb_strlen($v) > 200) {
+            throw new InvalidRequestError($name . ': at most 200 characters');
         }
         return $v;
     }
@@ -607,6 +621,7 @@ final class Accounts
             }
         }
         $cust->pending = $this->pending($cust);
+        $cust->refreshedAt = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
         foreach (Client::unwrap($c->sso->listCompanyDomains($companyId)) ?? [] as $dom) {
             $cust->ssoDomainId = isset($dom['id']) ? (string) $dom['id'] : null;
             $ver = $dom['verification'] ?? [];
@@ -714,7 +729,9 @@ final class Accounts
         $alerts = self::checkAlerts($spec->alerts);
         self::checkConnectorLocal($spec->connector);
         foreach (['resellerId', 'companyCode', 'companyId', 'ssoDomain'] as $f) {
-            self::str($spec->$f, $f, false);
+            if (self::str($spec->$f, $f, false) !== null && $spec->$f !== '' && in_array($f, ['resellerId', 'companyId'], true)) {
+                Ids::requirePath(trim($spec->$f), $f);
+            }
         }
         $mgmtName = $spec->companyName . self::MANAGEMENT_SUFFIX;
         if ($spec->team->name === $mgmtName) {
@@ -809,6 +826,7 @@ final class Accounts
             $this->ensureInsightsHub($team);
             $this->monitorAllOff($mgmt->locationId);
             $result->pending = $this->pending($result);
+            $result->refreshedAt = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
         } catch (IntelligenceCloudError $e) {
             $this->stop($run, $e);
         }
@@ -1154,15 +1172,13 @@ final class Accounts
                 break;
             }
         }
-        if ($first !== null) {
-            $this->refreshTeam($first); // its rule ids, from a live listing
-        }
         $new = new TeamDraft('', $team->name);
         $failure = null;
         $run = $this->run(static fn () => $new->freeze());
         try {
             $run->step = 'copy_alerts';
             if ($first !== null) {
+                $this->live($first); // its rule ids, from a live listing
                 foreach (self::RULES as $key => $d) {
                     $rid = $first->rule($key);
                     if ($rid === null) {
@@ -1224,10 +1240,7 @@ final class Accounts
         }
         $this->requireAdmin();
         $cust = $this->resolve($customer);
-        $teams = $this->teamsFor($cust, $team);
-        foreach ($teams as $t) {
-            $this->refreshTeam($t);
-        }
+        $teams = array_map(fn (TeamDraft $t) => $this->live($t, self::ALERT_GROUPS), $this->teamsFor($cust, $team));
         $settings = self::settingsFrom($alerts);
         $changed = [];
         $run = $this->run(static function () use (&$changed) {
@@ -1324,10 +1337,6 @@ final class Accounts
         $cust = $this->resolve($customer);
         $on = [];
         $noManager = [];
-        $touched = $this->teamsFor($cust, $team);
-        foreach ($touched as $t) {
-            $this->refreshTeam($t);
-        }
         $people = $this->index($cust);
         $managers = [];
         foreach ($people as $p) {
@@ -1338,6 +1347,7 @@ final class Accounts
         $run = $this->run(static function () use (&$on, &$noManager) {
             return new AlertActivation($on, $noManager);
         });
+        $touched = array_map(fn (TeamDraft $t) => $this->live($t), $this->teamsFor($cust, $team));
         try {
             foreach ($touched as $t) {
                 $run->step = 'activate:' . $t->name;
@@ -1773,7 +1783,12 @@ final class Accounts
     /** @param list<?string> $groupIds */
     private function joinGroups(string $locationId, string $uid, array $groupIds): void
     {
-        $want = array_values(array_filter($groupIds));
+        foreach ($groupIds as $g) {
+            if (!$g) {
+                throw new InvalidRequestError('A group the person should join is missing; run createCustomer again');
+            }
+        }
+        $want = array_values($groupIds);
         $current = $this->c->groups->userGroupIds($locationId, $uid);
         if (array_diff($want, $current) !== []) {
             $this->c->groups->setUserGroupMembership($locationId, $uid, ['group_ids' => self::uniq(array_merge($current, $want))]);
@@ -2038,11 +2053,14 @@ final class Accounts
         if ($cust->management === null) {
             throw new InvalidRequestError('This customer has no Management location: run createCustomer again');
         }
+        foreach ($ts as $t) {
+            $this->live($t, array_keys(self::TEAM_GROUPS));
+        }
+        if ($companyReports) {
+            $this->live($cust->management, ['weekly_reports']);
+        }
         if ($own !== null) {
             $this->needConnector($cust->management);
-        }
-        foreach ($ts as $t) {
-            $this->refreshTeam($t);
         }
         $this->checkExisting($cust, $person->email, 'base_manager');
         $result = new MemberDraft('', $person->email, 'base_manager', array_map(static fn (TeamDraft $t) => $t->locationId, $ts));
@@ -2084,7 +2102,7 @@ final class Accounts
             throw new InvalidRequestError('This customer has no team');
         }
         foreach ($cust->teams as $t) {
-            $this->refreshTeam($t);
+            $this->live($t, [...self::ALERT_GROUPS, 'insights_hub_access']);
         }
         $this->checkExisting($cust, $person->email, 'integration');
         $teamIds = array_map(static fn (TeamDraft $t) => $t->locationId, $cust->teams);
@@ -2183,6 +2201,11 @@ final class Accounts
         if ($ts === []) {
             throw new InvalidRequestError('teams: the person is on no team; pass teams');
         }
+        if ($to === 'base_manager') {
+            foreach ($ts as $t) {
+                $this->live($t, array_keys(self::TEAM_GROUPS));
+            }
+        }
         $result = self::member($p);
         $run = $this->run(static fn () => $result->freeze());
         try {
@@ -2222,9 +2245,6 @@ final class Accounts
         $own = $line !== null ? self::line($line) : ($mgNums[0] ?? ($stray[0][1] ?? null));
         if ($own !== null) {
             $this->needConnector($mgmt);
-        }
-        foreach ($ts as $t) {
-            $this->refreshTeam($t);
         }
         $keepIds = array_map(static fn (TeamDraft $t) => $t->locationId, $ts);
         $former = array_values(array_filter($cust->teams, static fn (TeamDraft $t) => isset($p->locs[$t->locationId]) && !in_array($t->locationId, $keepIds, true)));
@@ -2362,6 +2382,9 @@ final class Accounts
         if ($p->license === 'integration') {
             throw new InvalidRequestError(sprintf('User %s is an integration user; it is on every team already', $userId));
         }
+        if ($p->license === 'base_manager') {
+            $this->live($dst, array_keys(self::TEAM_GROUPS));
+        }
         $run = $this->run(static fn () => $result->freeze());
         try {
             if ($p->license === 'base_manager') {
@@ -2411,7 +2434,6 @@ final class Accounts
     /** @param array<string,PersonRecord> $people */
     private function moveManager(CustomerDraft $cust, PersonRecord $p, array $people, TeamDraft $src, TeamDraft $dst, Run $run, MemberDraft $result): void
     {
-        $this->refreshTeam($dst);
         $notes = $this->emptiedGroups($cust, $people, $p->id, [$src->locationId]);
         // Join the new team first, so the person always reads back as a Base Manager.
         $run->step = 'locations';
