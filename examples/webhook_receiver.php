@@ -2,16 +2,21 @@
 /**
  * A plain PHP endpoint for the After Call webhook.
  *
- * Serve it over HTTPS on a long, unguessable path, e.g. https://hooks.example.com/ic/<token>/after-call,
- * and set it with $ic->intelligence->setAfterCallWebhook($locationId, $url). The token comes from
- * the environment (at least 32 characters; make one with: php -r "echo bin2hex(random_bytes(32));").
+ * Serve it over HTTPS on a long, unguessable path, https://hooks.example.com/ic/after-call/<token>,
+ * and set it with $ic->intelligence->setAfterCallWebhook($locationId, $url). The token comes from the
+ * environment (at least 32 characters; make one with: php -r "echo bin2hex(random_bytes(32));").
  *
  *   IC_WEBHOOK_TOKEN=… IC_QUEUE_DSN=sqlite:/var/lib/ic/after-call.sqlite (in the PHP-FPM pool environment)
  *
- * Answer 2xx within 2 seconds and do the work afterwards. Deliveries are not signed and can
- * repeat. The call id is stored before the delivery is acknowledged; a repeat is dropped. Your
- * worker reads the stored ids and confirms each one with getCall() before writing anywhere.
- * Keep the token out of logs: redact this path in your web server, proxy and APM.
+ * In order: parse -> if seen, answer 2xx -> upsert by upsertKey (the call id) -> remember -> answer 2xx.
+ * If the write fails, answer 5xx and do NOT remember: the sender's retry is then processed.
+ *
+ * - A later delivery for the same call can carry newer data. It replaces the stored entry and re-opens
+ *   it; only an exact re-delivery (same call, same content) is skipped, by the Deduplicator.
+ * - The call is stored before the delivery is acknowledged. Your worker reads the open entries and
+ *   confirms each call with getCall() before writing anywhere (the event is only a notification).
+ * - Deliveries are not signed. Keep the token out of logs: redact this path in your web server,
+ *   proxy and APM.
  */
 
 declare(strict_types=1);
@@ -20,9 +25,9 @@ require __DIR__ . '/../vendor/autoload.php';
 
 use IntelligenceCloud\Exception\PayloadTooLargeError;
 use IntelligenceCloud\Exception\WebhookPayloadError;
+use IntelligenceCloud\Webhook\AfterCallEvent;
 use IntelligenceCloud\Webhook\Deduplicator;
 use IntelligenceCloud\Webhook\PdoDedupStore;
-use IntelligenceCloud\Webhook\UnknownEvent;
 use IntelligenceCloud\Webhook\Webhooks;
 
 $token = (string) getenv('IC_WEBHOOK_TOKEN');
@@ -33,7 +38,7 @@ if (strlen($token) < 32) {
 }
 
 $path = (string) parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
-if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !hash_equals('/ic/' . $token . '/after-call', $path)) { // constant time
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !hash_equals('/ic/after-call/' . $token, $path)) { // constant time
     http_response_code(404);
     exit;
 }
@@ -48,15 +53,32 @@ try {
     http_response_code(400);
     exit;
 }
-
-if ($event instanceof UnknownEvent || $event->isTest) {
+if (!$event instanceof AfterCallEvent || $event->isTest) {
     http_response_code(204); // an event type this receiver does not handle, or the test send
     exit;
 }
 
-// The shared store holds the call ids: every worker sees them, and they survive a restart.
-$store = new PdoDedupStore(new PDO((string) getenv('IC_QUEUE_DSN')), 'ic_after_call_queue');
-$store->createTable();
-(new Deduplicator($store))->isDuplicate($event); // stores the id the first time; a repeat is dropped
+$pdo = new PDO((string) getenv('IC_QUEUE_DSN'));
+$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+// Run once at deploy time, not on every request:
+//   (new PdoDedupStore($pdo, 'ic_webhook_deliveries'))->createTable();
+//   $pdo->exec('CREATE TABLE IF NOT EXISTS ic_calls (call_id VARCHAR(128) PRIMARY KEY, received_at VARCHAR(32) NOT NULL, done INTEGER NOT NULL DEFAULT 0)');
+$dedup = new Deduplicator(new PdoDedupStore($pdo, 'ic_webhook_deliveries')); // shared by every worker
+
+try {
+    if ($dedup->seen($event)) {            // an exact re-delivery we already stored
+        http_response_code(204);
+        exit;
+    }
+    // The durable write, keyed on the call id: a later delivery replaces the entry and re-opens it.
+    $pdo->prepare(
+        'INSERT INTO ic_calls (call_id, received_at, done) VALUES (?, ?, 0) '
+        . 'ON CONFLICT(call_id) DO UPDATE SET done = 0, received_at = excluded.received_at',
+    )->execute([Deduplicator::upsertKey($event), gmdate('Y-m-d\TH:i:s\Z')]);
+    $dedup->remember($event);              // only after the write succeeded
+} catch (Throwable) {
+    http_response_code(503);               // not remembered: the sender's retry is processed
+    exit;
+}
 
 http_response_code(204);

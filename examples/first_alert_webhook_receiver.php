@@ -2,15 +2,19 @@
 /**
  * A plain PHP endpoint for the First Alert webhook.
  *
- * Serve it over HTTPS on a long, unguessable path, e.g. https://hooks.example.com/ic/<token>/alerts,
- * and set it with $admin->intelligence->setFirstAlertWebhook($locationId, $url). The token comes
- * from the environment (at least 32 characters; make one with: php -r "echo bin2hex(random_bytes(32));").
+ * Serve it over HTTPS on a long, unguessable path, https://hooks.example.com/ic/alerts/<token>, and set
+ * it with $admin->intelligence->setFirstAlertWebhook($locationId, $url). The token comes from the
+ * environment (at least 32 characters; make one with: php -r "echo bin2hex(random_bytes(32));").
  *
- * The request describes the alert that fired. This endpoint reads only the alert id, stores it
- * (a repeat delivery is dropped), answers 204, and then fetches the alert and its call with a
- * frontline integration user in Manager Alerts.
+ * The First Alert payload is not final: Webhooks::parseFirstAlertEvent reads the alert id (letters,
+ * digits, "-" and "_", at most 128 characters) and, when present, the rule, location, call and time;
+ * `raw` holds the whole payload. This endpoint takes the alert id, stores it, answers 204, and then
+ * fetches the alert and its call with a user login that is in every alert group.
  *
- *   IC_ALERT_WEBHOOK_TOKEN=… IC_QUEUE_DSN=… IC_DATA_EMAIL=… IC_DATA_PASSWORD=… (in the PHP-FPM pool environment)
+ * In order: parse -> if seen, answer 2xx -> store -> remember -> answer 2xx. If the write fails, answer
+ * 5xx and do not remember.
+ *
+ *   IC_ALERT_WEBHOOK_TOKEN=… IC_QUEUE_DSN=… IC_USER_EMAIL=… IC_USER_PASSWORD=… (in the PHP-FPM pool environment)
  */
 
 declare(strict_types=1);
@@ -18,29 +22,11 @@ declare(strict_types=1);
 require __DIR__ . '/../vendor/autoload.php';
 
 use IntelligenceCloud\Client;
+use IntelligenceCloud\Exception\PayloadTooLargeError;
+use IntelligenceCloud\Exception\WebhookPayloadError;
 use IntelligenceCloud\Webhook\Deduplicator;
 use IntelligenceCloud\Webhook\PdoDedupStore;
-
-const MAX_BODY = 65536;
-
-/** The alert id from a First Alert delivery, or null. Reads nothing else from the request. */
-function alertIdFrom(string $body): ?string
-{
-    $data = json_decode($body, true);
-    if (!is_array($data)) {
-        return null;
-    }
-    $nested = is_array($data['alert'] ?? null) ? $data['alert'] : [];
-    foreach ([$data['alert_id'] ?? null, $nested['id'] ?? null, $data['id'] ?? null] as $value) {
-        if (is_string($value)) {
-            $id = strtolower(trim($value));
-            if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $id) === 1) {
-                return $id;
-            }
-        }
-    }
-    return null;
-}
+use IntelligenceCloud\Webhook\Webhooks;
 
 $token = (string) getenv('IC_ALERT_WEBHOOK_TOKEN');
 if (strlen($token) < 32) {
@@ -50,37 +36,49 @@ if (strlen($token) < 32) {
 }
 
 $path = (string) parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
-if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !hash_equals('/ic/' . $token . '/alerts', $path)) { // constant time
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !hash_equals('/ic/alerts/' . $token, $path)) { // constant time
     http_response_code(404);
     exit;
 }
 
-$body = (string) file_get_contents('php://input', false, null, 0, MAX_BODY + 1);
-if (strlen($body) > MAX_BODY) {
+$body = (string) file_get_contents('php://input', false, null, 0, Webhooks::MAX_EVENT_BYTES + 1);
+try {
+    $event = Webhooks::parseFirstAlertEvent($body);
+} catch (PayloadTooLargeError) {
     http_response_code(413);
     exit;
-}
-$alertId = alertIdFrom($body);
-if ($alertId === null) {
-    http_response_code(204); // nothing this receiver handles: acknowledge and ignore
+} catch (WebhookPayloadError) {
+    http_response_code(400);
     exit;
 }
 
-// The shared store holds the alert ids: every worker sees them, and they survive a restart.
-$store = new PdoDedupStore(new PDO((string) getenv('IC_QUEUE_DSN')), 'ic_first_alert_queue');
-$store->createTable();
-$repeat = (new Deduplicator($store))->isDuplicate($alertId);
+$pdo = new PDO((string) getenv('IC_QUEUE_DSN'));
+$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+// Run once at deploy time:
+//   (new PdoDedupStore($pdo, 'ic_alert_deliveries'))->createTable();
+//   $pdo->exec('CREATE TABLE IF NOT EXISTS ic_alerts (alert_id VARCHAR(128) PRIMARY KEY, received_at VARCHAR(32) NOT NULL)');
+$dedup = new Deduplicator(new PdoDedupStore($pdo, 'ic_alert_deliveries'));
+
+try {
+    if ($dedup->seen($event)) {
+        http_response_code(204);
+        exit;
+    }
+    $pdo->prepare('INSERT INTO ic_alerts (alert_id, received_at) VALUES (?, ?) ON CONFLICT(alert_id) DO UPDATE SET received_at = excluded.received_at')
+        ->execute([Deduplicator::upsertKey($event), gmdate('Y-m-d\TH:i:s\Z')]);
+    $dedup->remember($event);
+} catch (Throwable) {
+    http_response_code(503);
+    exit;
+}
 
 http_response_code(204);
 if (function_exists('fastcgi_finish_request')) {
     fastcgi_finish_request(); // answer now, work afterwards
 }
-if ($repeat) {
-    exit;
-}
 
-$ic = new Client(email: (string) getenv('IC_DATA_EMAIL'), password: (string) getenv('IC_DATA_PASSWORD'));
-$alert = $ic->intelligence->getAlert($alertId, withCall: true); // null when this login can't see it
+$ic = new Client(email: (string) getenv('IC_USER_EMAIL'), password: (string) getenv('IC_USER_PASSWORD'));
+$alert = $ic->intelligence->getAlert($event->alertId, withCall: true); // null when this login can't see it
 if ($alert === null) {
     exit;
 }

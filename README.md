@@ -9,9 +9,9 @@ PHP client for the Intelligence Cloud partner API (`https://app.intelligence.clo
   signed-in person their own calls, tasks and alerts; `$ic->intelligence` reads calls, transcripts,
   recordings, alerts, tasks and insights; and the After Call and First Alert webhooks.
 
-Version 0.2.0. PHP 8.2 or later, Composer, Guzzle 7. The API reference is at
-https://docs.intelligence.cloud/reference.html and the contract is
-https://docs.intelligence.cloud/openapi.yaml.
+Version 0.3.0. PHP 8.2 or later, Composer, Guzzle 7. Changes: `CHANGELOG.md`.
+
+SDK documentation: overview https://docs.intelligence.cloud/sdk/, quick start https://docs.intelligence.cloud/sdk/quick-start, every helper https://docs.intelligence.cloud/sdk/reference, events https://docs.intelligence.cloud/sdk/events, client options and errors https://docs.intelligence.cloud/sdk/configuration, downloads and versions https://docs.intelligence.cloud/sdk/downloads, testing https://docs.intelligence.cloud/sdk/testing. The API itself: the guide https://docs.intelligence.cloud/api and the API reference https://docs.intelligence.cloud/reference, built from https://docs.intelligence.cloud/openapi.yaml.
 
 ## Contents
 
@@ -24,8 +24,11 @@ https://docs.intelligence.cloud/openapi.yaml.
 7. [Filters and paging](#filters-and-paging)
 8. [Errors](#errors)
 9. [Webhooks (plain PHP and Laravel)](#webhooks)
-10. [Method list](#method-list)
-11. [Examples](#examples)
+10. [Testing your code](#testing-your-code)
+11. [Running helpers from more than one process](#running-helpers-from-more-than-one-process)
+12. [How many requests](#how-many-requests)
+13. [Method list](#method-list)
+14. [Examples](#examples)
 
 ## Install
 
@@ -39,7 +42,7 @@ repository:
 ```bash
 unzip php.zip -d vendor-src
 composer config repositories.intelligence-cloud path vendor-src/php
-composer require intelligence-cloud/sdk:0.2.0
+composer require intelligence-cloud/sdk:0.3.0
 ```
 
 Required extensions: `json`, plus what Guzzle needs (`curl` recommended).
@@ -69,15 +72,17 @@ to Tresic only through **security@tresic.cloud**, and report security issues the
 use IntelligenceCloud\Client;
 
 $admin = new Client(email: getenv('IC_ADMIN_EMAIL'), password: getenv('IC_ADMIN_PASSWORD'));
-$data  = new Client(email: getenv('IC_DATA_EMAIL'), password: getenv('IC_DATA_PASSWORD'),
+$user  = new Client(email: getenv('IC_USER_EMAIL'), password: getenv('IC_USER_PASSWORD'),
                     userAgent: 'riverbend-bi-sync/1.0');
 ```
 
 Constructor: `new Client(email, password, baseUrl = 'https://app.intelligence.cloud/api/v1',
 tokenStore = null, timeout = 30, httpClient = null, userAgent = null, sleeper = null,
 maxRetries = 3, connectorTimeout = 600, loginRateLimitWait = 60, maskNumbers = true,
-appUrl = 'https://app.intelligence.cloud')`. `userAgent` is sent ahead of the SDK's own; `httpClient` is any Guzzle `ClientInterface`. If you pass your own HTTP client, keep
-certificate verification on. The client never follows redirects, and refuses a `baseUrl` that is
+appUrl = 'https://app.intelligence.cloud', deadline = 120, clock = null)`. `userAgent` is sent ahead of
+the SDK's own; `httpClient` is any Guzzle `ClientInterface`; `deadline` bounds one API request with its
+sign-in, renewal, retries and waits (see [Retries](#retries)); `clock` replaces the clock the deadline
+reads (tests). If you pass your own HTTP client, keep certificate verification on. The client never follows redirects, and refuses a `baseUrl` that is
 not `https://` (except on localhost).
 
 ### Sign-in, tokens and sign-out
@@ -85,12 +90,16 @@ not `https://` (except on localhost).
 - The client signs in on first use and keeps the access and refresh tokens in its token store
   (memory by default).
 - Sign-in is limited to 5 per minute. Sign in once per job and reuse the client. On a 429 at
-  sign-in the client waits `loginRateLimitWait` seconds (60), once. Inside a web request pass
-  `loginRateLimitWait: 0` to get a `RateLimitError` at once instead.
-- A 429 on renewal is retried with the same refresh token (it was not used up); the client never
-  signs in again because of it.
+  sign-in the client waits once, but only when `Retry-After` fits `loginRateLimitWait` (60 seconds);
+  a longer `Retry-After` throws `RateLimitError` at once with `$retryAfter`. Inside a web request pass
+  `loginRateLimitWait: 0`.
 - The client renews the access token a minute before it expires, and once after a 401. Refresh
   tokens are single use: a spent one is never sent again, and the new pair is stored before it is used.
+  **A refresh token is sent again only after a 429 (the server did not use it) or after a failure
+  where the request provably never left this machine.** After a 5xx, a failure after the request left, or
+  an unreadable answer the client signs in instead: sending a used refresh token ends every session of
+  the login.
+- Sign-in needs no extra call: `$ic->login()` signs in now and returns the signed-in user.
 - `$ic->close()` forgets the tokens locally. It does **not** sign out.
 - `$ic->logout()` signs out and **ends every session of that user, including the web app**. The SDK
   never calls it by itself.
@@ -101,15 +110,16 @@ not `https://` (except on localhost).
 
 **Several workers, one integration user.** A refresh token sent twice ends the session everywhere.
 The default `InMemoryTokenStore` is right for one process. When PHP-FPM workers or cron jobs share
-an integration user, use `FileTokenStore`. It keeps the tokens in a 0600 file and serialises sign-in
-and renewal with a file lock:
+an integration user, use `IntelligenceCloud\Auth\FileTokenStore`. It keeps the tokens in a 0600 file and
+serialises sign-in and renewal with a file lock (one machine; for several machines implement
+`TokenStore` over your database, with an advisory lock in `withLock`):
 
 ```php
 use IntelligenceCloud\Auth\FileTokenStore;
 
-$data = new Client(
-    email: getenv('IC_DATA_EMAIL'),
-    password: getenv('IC_DATA_PASSWORD'),
+$user = new Client(
+    email: getenv('IC_USER_EMAIL'),
+    password: getenv('IC_USER_PASSWORD'),
     tokenStore: new FileTokenStore('/var/lib/myapp/ic-tokens.json'), // outside the web root
 );
 ```
@@ -138,7 +148,7 @@ use IntelligenceCloud\Accounts\{AlertSetting, AlertSettings, ConnectorSpec, Cust
 $phoneSystem = ConnectorSpec::netsapiens('https://pbx.example.com/ns-api/v2', 'riverbend.example.com', $phoneSystemKey);
 
 $customer = $admin->accounts->createCustomer(new CustomerSpec(
-    companyName: 'Riverbend Dental',
+    companyName: 'Riverbend Auto Group',
     admin: new PersonSpec('pat.lee@example.com', 'Pat', 'Lee', phoneNumber: '+15555550100'),
     team: new TeamSpec('Riverbend - Main', '1 River Rd', 'Springfield', 'IL', 'US', '62701',
                        vertical: '<vertical id or key>'),            // from $ic->locations->listVerticals()
@@ -165,9 +175,16 @@ $admin->accounts->activateAlerts($customer);   // once each team has a manager i
   first run. Without it, a same-named company is used only when its primary contact email is
   `admin.email`; otherwise `ConflictError` (`$errorCode` `company_name_conflict`) is thrown before
   anything is written.
-- **A `Customer` is a snapshot.** Every helper that takes one re-reads the layout from its company
-  id, so a `Customer` you hold from before an `addTeam` or `setConnector` is never out of date.
-  Results are read-only objects; call `getCustomer($companyId)` for the current layout.
+- **A `Customer` is used as it is.** A helper that takes a `Customer` sends no request to read the
+  layout: the `Customer` you got from `createCustomer` or `getCustomer` is kept up to date inside this
+  process by `addTeam`, `setAlerts` and `setConnector`, as in the other SDKs. A company id makes the
+  helper read the layout first. After another process has changed the customer, read it again with
+  `getCustomer`. A `Customer` is a read-only value: its public fields are what it held when the helper
+  returned.
+- **Checks first.** Every helper checks all its arguments before it sends anything, sign-in included. Bad
+  input throws `InvalidRequestError` with no request made, so it costs no sign-in (sign-in is limited to
+  5 a minute); a value of the wrong type is refused by PHP's own types, also before any request.
+  `teams`, `userIds` and `phrases` take any iterable and read it once.
 - **Stops are reported.** A helper that fails part-way throws `AccountError` with `$step`,
   `$result` (so far) and the cause (`cause()` or `getPrevious()`). Run it again with the same input
   to continue; `changeLicense` and `moveUser` also recognise a person they left part-way. A
@@ -201,7 +218,7 @@ $admin->accounts->activateAlerts($customer);   // once each team has a manager i
 |---|---|---|
 | `createCustomer($spec)` | Company with all three products, SSO domain claim (optional), first team and Management, connector on each (if given), groups, alerts (switched off), Insights Hub | `Customer` |
 | `getCustomer($companyId)` | Reads the layout back; a layout it does not recognise is listed in `pending` | `Customer` |
-| `addTeam($customer, $team, $connector, alerts: null)` | A further team with its connector, groups, alerts (copying the first team's phrases and levels unless `alerts` sets them) and Insights Hub | `Team` |
+| `addTeam($customer, $team, $connector, alerts: null, reactivate: false)` | A further team with its connector, groups, alerts (copying the first team's phrases and levels unless `alerts` sets them) and Insights Hub | `Team` |
 | `setAlerts($customer, $alerts, team: null)` | Phrases and sentiment levels on one team or all; `null` keeps what is there; alerts keep their on or off state | rule ids changed |
 | `setConnector($customer, $connector, team: null)` | Attaches a phone system to the named team, or the first team and Management; refuses where an active one exists | `list<Team>` |
 | `addBaseUser($customer, $person, $team, $line, invite: true)` | After Call, their line on the team's connector, First Alert and Insights Hub lists and the team's managers | `Member` |
@@ -221,9 +238,22 @@ $admin->accounts->activateAlerts($customer);   // once each team has a manager i
 Every helper that takes `$customer` also takes a company id. `$team` is a `Team`, its location id or
 its name. Lines need an **active** connector (a connector that reports `connected` is running too): a
 refused mapping throws `AccountError` whose cause is `ExtensionMappingError`, and no invitation is
-sent. An extension belongs to one location only: a clash throws `ConflictError` with the message
-"Extension is already monitored at another location." Companies, locations and people are never
-deleted; deactivate them. Connectors are stopped, not deleted.
+sent. An extension belongs to one location only. A line another location already holds reaches you as
+**`AccountError` → `ExtensionMappingError` → `ConflictError`** (message "Extension is already monitored at
+another location.", `$extensions` lists the clashing lines):
+
+```php
+try {
+    $admin->accounts->addBaseUser($customer, $person, $team, '2101');
+} catch (AccountError $err) {
+    $clash = $err->find(ConflictError::class);   // null when the stop had another cause
+    if ($clash !== null) {
+        echo 'already captured at another location: ', implode(', ', $clash->extensions), "\n";
+    }
+}
+```
+
+Companies, locations and people are never deleted; deactivate them. Connectors are stopped, not deleted.
 
 ## Conversation layer: `$ic->conversations` (user login)
 
@@ -231,7 +261,7 @@ Sign in as the person. The platform decides what each call returns: a Base User 
 calls, a Base Manager their teams'.
 
 ```php
-$me = new Client(email: getenv('IC_DATA_EMAIL'), password: getenv('IC_DATA_PASSWORD'));
+$me = new Client(email: getenv('IC_USER_EMAIL'), password: getenv('IC_USER_PASSWORD'));
 
 foreach ($me->conversations->calls() as $brief) {       // today, newest first
     echo $brief, "\n";                                   // CallBrief(id='…', when='…'): no content
@@ -262,11 +292,13 @@ $board   = $me->conversations->teamView($teamId);       // for a manager: counts
   with `maskNumbers: false`, also where a run of five or more digits appears in a name. Extensions
   are shown as they are.
 - **Links**: `CallBrief::$link`, `AlertBrief::$link` and `reference()` give the page in the app,
-  `<app>/after-call-copilot/calls/<id>` or `<app>/first-alert-copilot/alerts/<id>`; they carry only the id.
+  `<app>/after-call-copilot/calls/<id>` or `<app>/first-alert-copilot/alerts/<id>`; they carry only an id of
+  letters, digits, `-` and `_` (`reference()` refuses others, and a brief with another id has `link` null).
 - `<app>` is `https://app.intelligence.cloud` unless you pass your own address:
   `new Client(..., appUrl: 'https://...')` (https only).
-- **Limits are checked before any request**: a longer window, a larger limit, `number` with
-  `search`, or a date without a time zone throws `InvalidRequestError`. `day:` takes `YYYY-MM-DD`
+- **Limits are checked before any request** (no sign-in either): a longer window, a larger limit,
+  `number` with `search`, an empty id, a team name that is empty, `due` that is not `YYYY-MM-DD`, or a
+  date without a time zone throws `InvalidRequestError`. `day:` takes `YYYY-MM-DD`
   (or a `DateTimeInterface`); "today" and `day:` are midnight to midnight in PHP's default time zone
   (`date_default_timezone_get()`), with that date's own offset, daylight saving included. `since:`
   and `until:` take a `DateTimeInterface` or an RFC 3339 string with an offset.
@@ -279,7 +311,7 @@ $board   = $me->conversations->teamView($teamId);       // for a manager: counts
 ## Quick start: conversation intelligence
 
 ```php
-$intel = $data->intelligence;
+$intel = $user->intelligence;
 $intel->requireFrontline();
 
 // One page of calls with a phone number in any format (partial digits match too).
@@ -341,9 +373,51 @@ at most once a day over a bounded date window.
 - **Responses** carry only the fields in the published reference. Anything else is dropped. The
   one-time sign-in link a user create can return is never passed through or logged.
 - **Test endpoints** (connector dry run, webhook tests) report only success and the HTTP status.
-- **Retries:** 429 is retried up to 3 times, honouring `Retry-After` up to 60 seconds (a longer
-  `Retry-After` throws `RateLimitError` with `$retryAfter` at once). 5xx is retried up to 3 times,
-  with backoff and jitter, for GET, PATCH, PUT, DELETE and user create; never for other creates.
+- **Retries:** see [Retries](#retries).
+- **Checks first:** every helper of both layers checks its arguments before it signs in or sends
+  anything. Bad input throws `InvalidRequestError` with no request made.
+
+### Retries
+
+One policy, the same in every SDK:
+
+| Situation | What the client does |
+|---|---|
+| Network failure (no connection, timeout) or 5xx on a read, update, delete, or user create (which carries an idempotency key, reused on every try) | Retries up to `maxRetries` (3) times with exponential backoff and jitter: about 0.5, 1 and 2 seconds plus up to half again |
+| The same on sign-in | Retried the same way |
+| Token renewal | The refresh token is sent again **only** after a 429 (the server did not use it) or after a network failure that provably never left this machine (see the table below). Any other outcome (a 5xx, a timeout after the request left, an unreadable answer) may have used it: it is never resent, and the client signs in instead. Sending a used refresh token ends every session of that login |
+| Network failure or 5xx on any other create | Not retried: the error is thrown, so nothing is created twice |
+| 429 with `Retry-After` within the limit (60 s; for sign-in, `loginRateLimitWait`, default 60 s) | Waits `Retry-After` (backoff when absent), then retries; sign-in waits once |
+| 429 with `Retry-After` above the limit | Throws `RateLimitError` at once with `$retryAfter` set; it never waits first and then fails |
+| 401 on a request | Renews the token once and retries |
+
+`Retry-After` is read as a number of seconds; any other form counts as absent.
+
+**Which failures never left.** Guzzle and cURL report a failed transfer as an exception; the SDK reads
+the cURL error number from the handler context (`getHandlerContext()['errno']`):
+
+| Failure | cURL error | The request |
+|---|---|---|
+| Could not resolve the host | 6 (and 5, a bad proxy host) | never left |
+| Could not connect: refused, unreachable | 7 | never left |
+| TLS handshake or certificate check failed | 35, 51, 58, 60 | never left |
+| Timeout before any connection was made (connect time 0) | 28 | never left |
+| Timeout after connecting | 28 | may have left |
+| Connection reset, nothing received, a write or read that failed | 56, 52, 55, ... | may have left |
+| An answer that could not be decoded | 61, 23 | may have left (`kind` is `decoding`; not retried) |
+| Any failure without a cURL number (another handler, a test double) | none | **may have left**: when unsure the SDK assumes it did |
+
+`NetworkError::$requestSent` says which. Other Guzzle handlers than cURL's report no number, so every
+failure through them counts as "may have left".
+
+**Bounds.** One API request, including the sign-in or token renewal it needs and every retry and wait,
+never runs past **`deadline`** (default **120 seconds**). When the time left cannot cover the next wait,
+the client stops at once: `RateLimitError` (with `$retryAfter`) after a 429, `NetworkError` with `kind`
+`"timeout"` after network failures, or the last 5xx as an `ApiError`. Each attempt gets at most
+`timeout` (30 s) or the time left, whichever is less, as Guzzle's `timeout`, and a fifth of it as
+`connect_timeout`. Helpers that make many requests (`createCustomer`) apply the deadline to each request.
+Connector settle waits are not counted: they have their own `timeout` (600 s). Inside a web request, pass
+a smaller `deadline` (for example 10), `loginRateLimitWait: 0` and `maxRetries: 1`.
 
 ## Filters and paging
 
@@ -369,31 +443,38 @@ default window. The Insights Hub dashboard needs `start` and `end`.
 
 ## Errors
 
-Every error extends `IntelligenceCloud\Exception\IntelligenceCloudError`.
-
 An API error's text is `HTTP <status> <code> (request_id <id>)` plus text the SDK wrote itself; the
 server's own message is never in it (it is on `$e->serverMessage`, which can contain numbers or
 names: don't log it). Log status, code and request_id, not exception text or response bodies.
 
-| Class | When |
-|---|---|
-| `ApiError` | Any error response: `$status`, `$errorCode` (normalised from the API's error shapes), `$requestId`, `$operationId`. |
-| `AuthError` | 401 after one renewal, or a refused sign-in. |
-| `MfaRequiredError` | The integration user has MFA on. |
-| `PasswordExpiredError` | The integration user's password has expired (an `AuthError`). |
-| `NotFoundError` | 404. Also returned for records outside your login's scope: treat them as absent. |
-| `ConflictError` | 409: duplicate name or email, already active or inactive. For an extension already monitored at another location the text says "Extension is already monitored at another location." and `$extensions` lists the extensions. `createCustomer` throws it with `$errorCode` `company_name_conflict` for a same-named company with another primary contact. |
-| `ValidationError` | 400 or 422. |
-| `RateLimitError` | 429 after retries; `$retryAfter` in seconds. |
-| `InvalidRequestError` | Bad input, refused by the SDK before sending: an unsupported filter or field, a bad value, a window or limit over the maximum. `FilterError` is the old name, an alias of the same class. |
-| `ConnectorError` | A connector ended in `error`: `$stateReason`, `$connectorStatus`, `$connectorId`, `$statusMessage`. |
-| `ConnectorTimeoutError` | A connector did not settle in time (a `ConnectorError`). |
-| `ExtensionMappingError` | A helper could not map a user's numbers: `$userId`, `cause()`. Nothing after it was changed. The cause of an `AccountError`. |
-| `AccountError` | An account helper stopped part-way: `$step`, `$result` (so far), `cause()`. Run it again to continue. |
-| `WrongLoginError` | An account helper with a user login, or a conversation helper with an administrator login: `$role`, `$needed`; the message says which login to use. |
-| `FrontlineRequiredError` | `$ic->intelligence` was used with an admin login. |
-| `WebhookPayloadError` | The webhook body is not a JSON object, or is a malformed After Call event or a First Alert event without an alert id. |
-| `PayloadTooLargeError` | The webhook body is over `Webhooks::MAX_EVENT_BYTES` (256 KB); answer 413. |
+The error tree is the same in every SDK language:
+
+```
+IntelligenceCloudError
+├─ ApiError ($status, $errorCode, $serverMessage, $requestId, $operationId)
+│   ├─ AuthError (401: sign-in failed, or the token could not be renewed)
+│   │   ├─ MfaRequiredError (the integration user's company has MFA on)
+│   │   └─ PasswordExpiredError
+│   ├─ NotFoundError (404: not found, or outside what this login can see)
+│   ├─ ConflictError (409: duplicate, already active or inactive, extension held elsewhere; $extensions)
+│   ├─ ValidationError (400, 422)
+│   ├─ RateLimitError (429; $retryAfter in seconds)
+│   └─ NetworkError (status 0; $kind transport | timeout | decoding; $requestSent; the HTTP library's exception is not attached)
+├─ InvalidRequestError (bad input, refused before sending; FilterError is its old name)
+├─ WrongLoginError (the other kind of login is needed; the message says which)
+│   └─ FrontlineRequiredError (`$ic->intelligence` asked for conversation data with an admin login)
+├─ ConnectorError (a connector ended in error; $stateReason)
+│   └─ ConnectorTimeoutError (a new connector did not settle in time)
+├─ ExtensionMappingError (numbers not mapped; $userId, cause())
+├─ AccountError (an account helper stopped part-way; $step, $result, cause(), find($class))
+└─ WebhookPayloadError (a webhook body is not JSON or is malformed: answer 400)
+    └─ PayloadTooLargeError (over 256 KB: answer 413)
+```
+
+`AccountError::find(ConflictError::class)` returns the first error of that class in the cause chain: a
+line another location holds arrives as `AccountError` → `ExtensionMappingError` → `ConflictError`.
+`InvalidRequestError` is also thrown as `FilterError` (the 0.1.x name is an alias of the same class), so
+existing `catch (FilterError $e)` blocks keep working.
 
 ```php
 use IntelligenceCloud\Exception\{ConflictError, NotFoundError, ValidationError};
@@ -423,7 +504,7 @@ The After Call webhook sends one event per call (`type: end_of_call_summary`) to
 location, for **every call at the location**.
 
 ```php
-$admin->intelligence->setAfterCallWebhook($locationId, 'https://hooks.example.com/ic/' . getenv('IC_WEBHOOK_TOKEN') . '/after-call');
+$admin->intelligence->setAfterCallWebhook($locationId, 'https://hooks.example.com/ic/after-call/' . getenv('IC_WEBHOOK_TOKEN') . '');
 $result = $admin->intelligence->testAfterCallWebhook($locationId);   // WebhookTestResult {success, httpStatus}
 ```
 
@@ -433,38 +514,67 @@ The First Alert webhook is set in the location's First Alert configuration, keep
 numbers (read-merge-write):
 
 ```php
-$admin->intelligence->setFirstAlertWebhook($locationId, 'https://hooks.example.com/ic/' . getenv('IC_ALERT_WEBHOOK_TOKEN') . '/alerts');
+$admin->intelligence->setFirstAlertWebhook($locationId, 'https://hooks.example.com/ic/alerts/' . getenv('IC_ALERT_WEBHOOK_TOKEN') . '');
 $result = $admin->intelligence->testFirstAlertWebhook($locationId);  // WebhookTestResult {success, httpStatus}
 ```
 
 ### Receive
 
-- **HTTPS, with a long, unguessable path token** from the environment (`IC_WEBHOOK_TOKEN`, at least
-  32 characters; make one with `php -r "echo bin2hex(random_bytes(32));"`), compared in constant
-  time (`hash_equals`). Deliveries are not signed, so the URL is the secret. Keep it out of logs:
-  redact the path in your web server, proxy, load balancer and APM.
-- **Answer 2xx within 2 seconds**, then process asynchronously. Redirects count as failures.
+- **HTTPS, with a long, unguessable path token** from the environment (`IC_WEBHOOK_TOKEN`, at least 32
+  characters, one per location; make one with `php -r "echo bin2hex(random_bytes(32));"`), compared in
+  constant time (`hash_equals`). Deliveries are not signed, so the URL is the secret. Keep it out of logs:
+  redact the path in your web server, proxy, load balancer and APM. The path is
+  `/ic/after-call/{token}` for the After Call webhook and `/ic/alerts/{token}` for First Alert.
+- **Answer 2xx within 2 seconds**, then process asynchronously. Redirects count as failures. Delivery is
+  tried 3 times, then dropped.
 - **Answer 2xx to event types you don't handle** (`parseAfterCallEvent` returns an `UnknownEvent`).
-  Answer 400 only for a body that isn't a JSON object, 413 for one over 256 KB.
-- **Deliveries repeat** (retries, calls with several legs). Store the call id first, then process:
-  upsert on `call.id`, and when an id repeats re-read the call.
+  Answer 400 only for a body that isn't a JSON object or is a malformed After Call event, 413 for one over
+  256 KB, and 404 for a wrong token.
 - **Treat an event as a notification.** Before you write anything from it into another system, read
-  `$ic->intelligence->getCall($event->callId)` with your frontline integration user and use that.
-- **Run a once-a-day catch-up** over the last 48 hours with `iterCalls()`, skipping ids you've
-  handled. A delivery is dropped after three attempts and there is no replay (see
-  `examples/nightly_catch_up.php`). The catch-up sees only calls on lines mapped to its user: map
-  every line the location captures.
-- Test locally by posting `examples/after-call-sample.json` to your receiver.
+  `$ic->intelligence->getCall($event->callId)` with your user login; a `NotFoundError` means drop the event.
+- **Store by call id and upsert.** The same call can arrive again (retries, calls with several legs), and
+  **a repeated After Call event can carry newer data**: it replaces the earlier one. Store each delivery
+  durably under `Deduplicator::upsertKey($event)` (the call id) before acknowledging. Never drop a delivery
+  because its call id was seen before.
+- **Check, store, remember.** `$dedup->seen($event)` only checks whether this exact delivery was
+  remembered; `$dedup->remember($event)` records it and is called **after** your durable write. In order:
+  parse → if `seen($event)`: answer 2xx → upsert under `upsertKey($event)` → `remember($event)` → answer 2xx.
+  **If the write fails, answer 5xx and do not remember:** the sender's retry is then processed. An exact
+  re-delivery is the same event type, location and call id with the same content (a SHA-256 of the canonical
+  JSON of the parsed event, because the payload carries no version marker); a later delivery with newer data
+  is not seen. `seen` and `remember` take an event, a parsed body (array) or the raw body; a plain id
+  throws `InvalidRequestError`, because an id alone cannot tell newer data apart. `Webhooks::deliveryKey()`
+  gives the key as text: the same key in every SDK language for the same event.
+- The default store is **in memory and per process**: with more than one worker or process it misses
+  deliveries the others remembered. Pass a shared store. `DedupStore` is two methods, `has(string $key): bool`
+  and `add(string $key): void`; `PdoDedupStore` keeps the keys in a database table:
+
+```sql
+CREATE TABLE ic_webhook_deliveries (
+    id          VARCHAR(512) PRIMARY KEY,   -- the delivery key (over 400 characters: "sha256:<hex>")
+    received_at VARCHAR(32)  NOT NULL       -- UTC, ISO 8601
+);
+```
+
+```php
+$store = new PdoDedupStore($pdo, 'ic_webhook_deliveries');
+$store->createTable();                       // once, at deploy time (CREATE TABLE IF NOT EXISTS, as above)
+$dedup = new Deduplicator($store);
+```
+
+Without the table, `has` and `add` throw an error that names `PdoDedupStore::createTable()`.
+
+- To test locally, post the sample event: `curl -X POST http://localhost:8080/ic/after-call/$IC_WEBHOOK_TOKEN -H 'Content-Type: application/json' -d @examples/after-call-sample.json`.
 
 Plain PHP (`examples/webhook_receiver.php`):
 
 ```php
 use IntelligenceCloud\Exception\{PayloadTooLargeError, WebhookPayloadError};
-use IntelligenceCloud\Webhook\{Deduplicator, PdoDedupStore, UnknownEvent, Webhooks};
+use IntelligenceCloud\Webhook\{AfterCallEvent, Deduplicator, PdoDedupStore, Webhooks};
 
 $token = (string) getenv('IC_WEBHOOK_TOKEN');       // at least 32 characters
 $path = (string) parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
-if (strlen($token) < 32 || !hash_equals('/ic/' . $token . '/after-call', $path)) {   // constant time
+if (strlen($token) < 32 || !hash_equals('/ic/after-call/' . $token, $path)) {   // constant time
     http_response_code(404);
     exit;
 }
@@ -477,58 +587,28 @@ try {
     http_response_code(400);
     exit;
 }
-if ($event instanceof UnknownEvent || $event->isTest) {
-    http_response_code(204);
+if (!$event instanceof AfterCallEvent || $event->isTest) {
+    http_response_code(204);                        // another event type, or the test send
     exit;
 }
-// The shared store keeps the call ids for every worker and across restarts; your worker reads them.
-$dedup = new Deduplicator(new PdoDedupStore(new PDO(getenv('IC_QUEUE_DSN')), 'ic_after_call_queue'));
-$dedup->isDuplicate($event);                        // stores the id the first time; a repeat is dropped
+$pdo = new PDO(getenv('IC_QUEUE_DSN'));
+$dedup = new Deduplicator(new PdoDedupStore($pdo, 'ic_webhook_deliveries'));   // shared by every worker
+try {
+    if ($dedup->seen($event)) {                      // an exact re-delivery we already stored
+        http_response_code(204);
+        exit;
+    }
+    upsertCall($pdo, Deduplicator::upsertKey($event), $event->raw);   // your durable write, keyed on the call id
+    $dedup->remember($event);                        // only after the write succeeded
+} catch (Throwable) {
+    http_response_code(503);                         // not remembered: the sender's retry is processed
+    exit;
+}
 http_response_code(204);
 ```
 
-Laravel (`examples/laravel/AfterCallWebhookController.php`):
-
-```php
-// routes/api.php
-Route::post('/ic/{token}/after-call', AfterCallWebhookController::class);
-
-// app/Http/Controllers/AfterCallWebhookController.php
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
-use IntelligenceCloud\Exception\{PayloadTooLargeError, WebhookPayloadError};
-use IntelligenceCloud\Webhook\{UnknownEvent, Webhooks};
-
-class AfterCallWebhookController
-{
-    public function __invoke(Request $request, string $token)
-    {
-        // services.intelligence_cloud.webhook_token = env('IC_WEBHOOK_TOKEN'), at least 32 characters
-        if (!hash_equals((string) config('services.intelligence_cloud.webhook_token'), $token)) {
-            return response('', 404);
-        }
-        try {
-            $event = Webhooks::parseAfterCallEvent($request->getContent());
-        } catch (PayloadTooLargeError) {
-            return response('', 413);
-        } catch (WebhookPayloadError) {
-            return response('', 400);
-        }
-        if ($event instanceof UnknownEvent) {
-            return response('', 204);
-        }
-        // Cache::add is atomic: true only for the first delivery of this call id.
-        if (!$event->isTest && Cache::add('ic:after-call:' . $event->callId, 1, now()->addDays(2))) {
-            ProcessAfterCallEvent::dispatch($event->callId);   // the call id only; the job reads the call
-        }
-        return response('', 204);
-    }
-}
-```
-
-`Deduplicator::isDuplicate($eventOrId)` returns true for a repeat and records a first sighting (the
-same name and meaning in every Intelligence Cloud SDK; `isNew` is its deprecated opposite).
-`PdoDedupStore` keeps the ids in a database table shared by every worker.
+Laravel (`examples/laravel/AfterCallWebhookController.php`) follows the same order with a cache-backed
+`DedupStore` and `IcCall::updateOrCreate` as the write.
 
 `AfterCallEvent` has `callId`, `locationId`, `timestamp`, `isTest`, `call`, `summary`, `location`,
 `raw`, and `callType()`, `callerNumber()`, `calleeNumber()`, `durationSeconds()`, `summaryText()`,
@@ -536,38 +616,208 @@ same name and meaning in every Intelligence Cloud SDK; `isNew` is its deprecated
 
 ### Receive First Alert
 
-The First Alert webhook posts the alert that fired: the alert id, the rule, the location, the call
-and the time. Read only the alert id, answer 2xx at once, then fetch the alert and its call with a
-frontline integration user in Manager Alerts (`examples/first_alert_webhook_receiver.php`):
+The First Alert webhook posts the alert that fired: the alert id, the rule, the location, the call and the
+time. **The First Alert payload is not final yet.** `Webhooks::parseFirstAlertEvent` (also
+`Conversations::parseFirstAlertEvent`) returns a `FirstAlertEvent`: `alertId` (letters, digits, `-` and `_`,
+at most 128 characters, kept as sent, under `alert_id`, else `alert.id`, else `id`; the first present
+decides, and anything else, including a top-level `alert_id` that is not a string, is refused with
+`WebhookPayloadError`), and `rule`, `locationId`, `callId` and `timestamp` when the delivery carries them in
+the shapes known today; `raw` holds the whole payload. Take the alert id, answer 2xx at once, then fetch
+the alert and its call with a login that is in every alert group (`examples/first_alert_webhook_receiver.php`):
 
 ```php
-$alertId = alertIdFrom((string) file_get_contents('php://input', false, null, 0, 65536));  // see the example
-if ($alertId === null) {
-    http_response_code(204);                       // nothing this receiver handles
-    exit;
+$event = Webhooks::parseFirstAlertEvent($body);          // WebhookPayloadError: answer 400
+$dedup = new Deduplicator(new PdoDedupStore($pdo, 'ic_alert_deliveries'));
+try {
+    if ($dedup->seen($event)) { http_response_code(204); exit; }
+    storeAlertId($pdo, Deduplicator::upsertKey($event)); // durable
+    $dedup->remember($event);                            // after the write
+} catch (Throwable) {
+    http_response_code(503); exit;                       // not remembered: the retry is processed
 }
-$repeat = $alertDedup->isDuplicate($alertId);      // a second Deduplicator over a shared store, keyed on the alert id
 http_response_code(204);
-fastcgi_finish_request();                          // answer now, work afterwards (PHP-FPM)
+fastcgi_finish_request();                                // answer now, work afterwards (PHP-FPM)
 
-if (!$repeat) {
-    $alert = $data->intelligence->getAlert($alertId, withCall: true);   // null when not visible
-    if ($alert !== null) {
-        pageOnCallManager($alert['id'], $alert['call_id']);             // ids only; never log the summary
-    }
+$alert = $user->intelligence->getAlert($event->alertId, withCall: true);   // null when this login can't see it
+if ($alert !== null) {
+    pageOnCallManager($alert['id'], $alert['call_id']);                    // ids only; never log the summary
 }
 ```
 
-If your receiver was unavailable, read the window you missed once and skip alerts you have already
-handled. Alerts are dated by their call, so start the window 30 minutes before the receiver went down:
+If your receiver was unavailable, read the window you missed once and skip alerts you have already handled.
+Alerts are dated by their call, so start the window 30 minutes before the receiver went down:
 
 ```php
-foreach ($data->intelligence->iterAlerts(dateFrom: $wentDown->modify('-30 minutes'), dateTo: $cameBack) as $alert) {
-    if (!$alertDedup->isDuplicate($alert['id'])) {
+foreach ($user->intelligence->iterAlerts(dateFrom: $wentDown->modify('-30 minutes'), dateTo: $cameBack) as $alert) {
+    if (!isset($handled[$alert['id']])) {            // your own store of handled alert ids
         handleAlert($alert['id']);
+        $handled[$alert['id']] = true;
     }
 }
 ```
+
+## Testing your code
+
+`IntelligenceCloud\Testing\FakeApi` is a supported fake API: run your code and your CI with no account and
+no network. It ships with the SDK (`src/Testing`, autoloaded) and needs no development dependency to load;
+the example below uses PHPUnit only because it is a test. `$api->client(role: 'admin' | 'user')` returns a
+real `Client` wired to the fake.
+
+```php
+use IntelligenceCloud\Accounts\PersonSpec;
+use IntelligenceCloud\Exception\AccountError;
+use IntelligenceCloud\Exception\ValidationError;
+use IntelligenceCloud\Exception\WrongLoginError;
+use IntelligenceCloud\Testing\FakeApi;
+use PHPUnit\Framework\TestCase;
+
+final class MyIntegrationTest extends TestCase
+{
+    public function testAddsABaseUser(): void
+    {
+        $api = new FakeApi();
+        $seeded = $api->seedCustomer();                       // "Riverbend Auto Group", fictional
+        $admin = $api->client(role: 'admin');                 // a real IntelligenceCloud\Client
+        $team = $seeded->customer->teams[0];
+        $sam = new PersonSpec('sam.ortiz@example.com', 'Sam', 'Ortiz');
+
+        $member = $admin->accounts->addBaseUser($seeded->customer, $sam, $team, '2109');
+
+        self::assertSame('base_user', $member->license);
+        self::assertContains(['POST', "/companies/{$seeded->companyId()}/users"], $api->writes());
+        self::assertSame('2109', $api->faNumbers($team->locationId)[count($api->faNumbers($team->locationId)) - 1]);
+        $start = count($api->requests);
+        $admin->accounts->addBaseUser($seeded->customer, $sam, $team, '2109');
+        self::assertSame([], $api->writesSince($start));      // safe to run again
+    }
+
+    public function testReadsAPersonsDay(): void
+    {
+        $api = new FakeApi();
+        $ids = $api->seedCalls(3);                            // fictional calls, newest first
+        $me = $api->client(role: 'user');
+
+        $briefs = $me->conversations->calls();
+
+        self::assertSame($ids, array_map(fn ($b) => $b->id, $briefs));
+        self::assertStringStartsWith('***', $briefs[0]->callerNumber);   // numbers are masked
+        self::assertSame(['Asked about an appointment'], $me->conversations->brief($ids[0])->keyPoints);
+        $this->expectException(WrongLoginError::class);
+        $api->client(role: 'admin')->conversations->calls();
+    }
+
+    public function testResumesAfterAFailedWrite(): void
+    {
+        $api = new FakeApi();
+        $seeded = $api->seedCustomer();
+        $admin = $api->client(role: 'admin');
+        $team = $seeded->customer->teams[0];
+        $sam = new PersonSpec('sam.ortiz@example.com', 'Sam', 'Ortiz');
+        $api->failWrite(2);                                   // the second write of the next call fails
+
+        try {
+            $admin->accounts->addBaseUser($seeded->customer, $sam, $team, '2109');
+            self::fail('expected a stop');
+        } catch (AccountError $e) {
+            self::assertInstanceOf(ValidationError::class, $e->find(ValidationError::class));
+            $stopped = $e;
+        }
+        $again = $admin->accounts->addBaseUser($seeded->customer, $sam, $team, '2109');   // carries on
+        self::assertSame($stopped->result->userId, $again->userId);
+    }
+}
+```
+
+| `FakeApi` | Does |
+|---|---|
+| `new FakeApi(connectorOutcome: 'active', role: 'admin', strict: true)` | A new, empty fake |
+| `client(role: null, ...$clientOptions)` | A real `Client` (role `'admin'` or `'user'`); other named arguments go to the `Client` constructor; waits do not sleep unless you pass `sleeper`; `httpClient` is refused |
+| `seedCustomer(teams: 1, people: true)` | Riverbend Auto Group through the account layer: teams, Management, two Base Users per team, one manager. Returns `SeededCustomer` (`customer`, `baseUsers`, `managers`, `companyId()`) |
+| `seedCalls(n: 3, locationId: null, day: null, alerts: true, tasks: true)` | Fictional calls with details, tasks and alerts (555-01xx numbers). Returns the call ids, newest first |
+| `$connectorOutcome` | `'active'`, `'connected'`, `'error'` or `'stuck'` (never settles) for connectors created from now on |
+| `failNext(status: null, network: null, method: null, path: null, retryAfter: null)` | The next matching request fails once: an HTTP status, or `network: 'connect'` (never left), `'read_timeout'`, `'write_timeout'` or `'undecodable'`. A renewal that fails any way but `'connect'` has used its token |
+| `failWrite(nth: 1, status: 400)`, `networkDown(down: true)`, `rateLimit(count: 1, retryAfter: 1)`, `expireAccessTokens()` | Simpler knobs: the nth write fails; no network; 429s; every access token expires (the next call renews) |
+| `$requests`, `writes()`, `writesSince($start)`, `count($method, $pathRegex)`, `resetLog()`, `authLog()` | The request log (`FakeRequest`: method, path, query, body, operation). Sign-in and renewal are in `authLog()`: `login`, `refresh`, and `refresh_reused` when a used refresh token was sent again, which ends every session of that login, as on the platform |
+| `products($uid, $lid)`, `numbers($uid, $connectorId)`, `faNumbers($lid)`, `ihNumbers($lid)`, `groupMembers($lid, $name)` | State to assert on |
+| `httpHandler()` | The fake as a Guzzle handler, to send a request the SDK would refuse and see how the fake answers |
+
+That table is the whole supported surface; everything else on `FakeApi` is private and may change.
+
+**Strict mode** (`strict: true`) answers with the API's error shape when a request is not what the published
+spec defines: an unknown path or method (404); an unknown query parameter, or a query value of the wrong type
+(whole number, true/false), outside its enum or range, or not in its format (uuid, date-time) (400); a body
+missing a required top-level field, carrying a top-level field the spec does not define, or with a top-level
+value of the wrong JSON type, outside its enum or not in its format, including each item of a top-level list
+(422). It does **not** check nested objects, rules that join several fields, or how the platform searches and
+sorts, and it can only refuse what the spec states. Code that passes against it still needs one run against a
+test company before release.
+
+## Running helpers from more than one process
+
+Account helpers read, merge and write whole lists. Two processes changing the same customer at once can each
+read the old list and write back their own version, and one change is lost; two runs of `createCustomer` for a
+new customer can create it twice. Run at most one account helper per customer at a time. On one machine, a
+file lock is enough:
+
+```php
+function withCustomerLock(string $companyId, callable $fn): mixed
+{
+    $fh = fopen(sys_get_temp_dir() . '/ic-customer-' . hash('sha256', $companyId) . '.lock', 'c');
+    flock($fh, LOCK_EX);                          // waits for any other process on this machine
+    try {
+        return $fn();
+    } finally {
+        flock($fh, LOCK_UN);
+        fclose($fh);
+    }
+}
+
+withCustomerLock($companyId, fn () => $admin->accounts->addBaseUser($companyId, $person, $team, '2101'));
+```
+
+Across several machines, use your database. With PostgreSQL, an advisory lock held for the length of a
+transaction:
+
+```php
+function withCustomerLockOnPostgres(PDO $pdo, string $companyId, callable $fn): mixed
+{
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare('SELECT pg_advisory_xact_lock(hashtext(?))')->execute(['ic-customer:' . $companyId]);
+        $result = $fn();                          // released when the transaction ends
+        $pdo->commit();
+        return $result;
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+}
+```
+
+With MySQL use `SELECT GET_LOCK(?, 60)` and `RELEASE_LOCK(?)` around the call. For a new customer, lock on a
+key you already have (your own account id) until `createCustomer` returns and you have stored `companyId`.
+
+## How many requests
+
+Measured against `IntelligenceCloud\Testing\FakeApi` with a fresh client (one `GET /me` included, sign-in not
+counted); `tests/Unit/RequestCountsTest.php` pins these numbers, and they are the same as the Python SDK's.
+The published limits are **5 requests a second per user, bursts of 20, and 50,000 a day per company**.
+
+| Helper | 1-team customer | 10-team customer |
+|---|---|---|
+| `createCustomer` (first run, one team) | 35 | 35 |
+| `addTeam` (the 2nd team; the 10th team) | n/a | 21; 21 (224 for all ten teams) |
+| `createCustomer`, re-run | 19 | 19 |
+| `addBaseUser` (customer passed as a company id) | 36 | 90 |
+| `addBaseManager` (on every team) | 29 | 137 |
+| `activateAlerts` | 14 | 86 |
+| `calls` (one page) | 2 | 2 |
+| `brief` | 3 | 3 |
+
+The counts assume two Base Users per team and one manager, a connector that settles at its first check, and
+the customer passed as an object to `addTeam`, `addBaseManager` and `activateAlerts`. **Each further 10
+seconds a new connector takes to settle adds one request per connector** (one status check). At 5 a second a
+10-team `addBaseManager` takes about 30 seconds; the client's retries absorb short 429 bursts.
 
 ## Method list
 
@@ -597,9 +847,9 @@ filters as an array.
 | `$ic->intelligence` | `whoami`, `requireFrontline`, `searchCalls` / `iterCalls`, `getCall`, `getTranscript`, `getRecordingUrl`, `searchAlerts` / `iterAlerts`, `getAlert($alertId, withCall: false)`, `getAlertsDashboard`, `listTasks` / `iterTasks`, `getInsightsDashboard`, `listTopicCalls` / `iterTopicCalls`, `getAfterCallWebhook`, `setAfterCallWebhook`, `testAfterCallWebhook`, `getFirstAlertWebhook`, `setFirstAlertWebhook`, `testFirstAlertWebhook` |
 | `$ic->accounts` | see [Account layer](#account-layer-ic-accounts-admin): `createCustomer`, `getCustomer`, `addTeam`, `setAlerts`, `setConnector`, `addBaseUser`, `addBaseManager`, `addIntegrationUser`, `changeLicense`, `moveUser`, `changeLine`, `removeUser`, `activateAlerts`, `sendInvitations`, `listMembers`, `licenseReport`, `syncLines`, `offboardCustomer` |
 | `$ic->conversations` | see [Conversation layer](#conversation-layer-ic-conversations-user-login): `me`, `teams`, `calls`, `brief`, `transcript`, `recordingLink`, `callerHistory`, `openTasks`, `alerts`, `alert`, `teamView`, `topics`, `reference`, `parseFirstAlertEvent` |
-| `$ic` | `logout`, `close`, `call($operationId, $path, $query, $body)`, `Client::unwrap($body)` |
+| `$ic` | `login`, `logout`, `close`, `call($operationId, $path, $query, $body)`, `Client::unwrap($body)` |
 
-Also: `Webhooks::parseAfterCallEvent`, `Webhooks::parseFirstAlertEvent`, `FirstAlertEvent`, `UnknownEvent`, `Deduplicator`, `DedupStore`,
+Also: `Webhooks::parseAfterCallEvent`, `Webhooks::parseFirstAlertEvent`, `Webhooks::upsertKey`, `Webhooks::deliveryKey`, `IntelligenceCloud\\Testing\\FakeApi`, `FirstAlertEvent`, `UnknownEvent`, `Deduplicator`, `DedupStore`,
 `InMemoryDedupStore`, `PdoDedupStore`, `Page`, the error classes, and the account-layer value objects in
 `IntelligenceCloud\Accounts` (`CustomerSpec`, `TeamSpec`, `ConnectorSpec`, `PersonSpec`, `AlertSetting`,
 `AlertSettings`, `Customer`, `Team`, `Member`, …) and the conversation-layer ones in
@@ -618,16 +868,16 @@ and `searchAlerts(alertName:, numbers:, text:, sentiment:, dateFrom:, dateTo:, l
 | `examples/manage_people.php` | Change a license, move a person, change a line, remove a person, check the lines |
 | `examples/my_day.php` | A person's day: today's call briefs, open tasks and alerts, with masked numbers and no content in logs |
 | `examples/search_calls.php` | Calls, transcript, recording link (prints counts and ids only) |
-| `examples/webhook_receiver.php` | Plain PHP After Call receiver |
+| `examples/webhook_receiver.php` | Plain PHP After Call receiver: parse, seen, upsert by call id, remember; 5xx on a storage failure |
 | `examples/first_alert_webhook_receiver.php` | Plain PHP First Alert receiver that fetches each alert and its call |
 | `examples/laravel/AfterCallWebhookController.php` | Laravel receiver |
 | `examples/nightly_catch_up.php` | Once-a-day catch-up over the last 48 hours |
 | `examples/after-call-sample.json` | A sample After Call event to post to your receiver locally |
 
-The admin examples read `IC_ADMIN_EMAIL` and `IC_ADMIN_PASSWORD`; the frontline examples (and `my_day.php`, which is the person's own login) read
-`IC_DATA_EMAIL` and `IC_DATA_PASSWORD`. The receivers read `IC_WEBHOOK_TOKEN` /
-`IC_ALERT_WEBHOOK_TOKEN` (at least 32 characters) and `IC_QUEUE_DSN` (a PDO DSN for the shared
-store).
+Administrator examples read `IC_ADMIN_EMAIL` and `IC_ADMIN_PASSWORD`; the others, which sign in as a person,
+read `IC_USER_EMAIL` and `IC_USER_PASSWORD`. The receivers read `IC_WEBHOOK_TOKEN` /
+`IC_ALERT_WEBHOOK_TOKEN` (at least 32 characters) and `IC_QUEUE_DSN` (a PDO DSN for the shared store). Each
+example uses the fictional customer Riverbend Auto Group.
 
 ## License
 

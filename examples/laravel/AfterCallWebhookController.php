@@ -2,21 +2,42 @@
 
 // app/Http/Controllers/AfterCallWebhookController.php
 // Route (routes/api.php):
-//   Route::post('/ic/{token}/after-call', AfterCallWebhookController::class);
+//   Route::post('/ic/after-call/{token}', AfterCallWebhookController::class);
 // Exclude the route from CSRF protection if you register it in routes/web.php.
 // config/services.php: 'intelligence_cloud' => ['webhook_token' => env('IC_WEBHOOK_TOKEN')],
 // Answer within 2 seconds; keep the token out of access logs.
+//
+// In order: parse -> if seen, answer 2xx -> upsert by the call id -> remember -> answer 2xx. A storage
+// failure answers 5xx and is not remembered, so the sender's retry is processed. A later delivery for the
+// same call can carry newer data: it replaces the stored row and re-opens it.
 
 namespace App\Http\Controllers;
 
 use App\Jobs\ProcessAfterCallEvent;
+use App\Models\IcCall;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
 use IntelligenceCloud\Exception\PayloadTooLargeError;
 use IntelligenceCloud\Exception\WebhookPayloadError;
-use IntelligenceCloud\Webhook\UnknownEvent;
+use IntelligenceCloud\Webhook\AfterCallEvent;
+use IntelligenceCloud\Webhook\DedupStore;
+use IntelligenceCloud\Webhook\Deduplicator;
 use IntelligenceCloud\Webhook\Webhooks;
+
+/** Delivery keys in Laravel's cache (a shared cache such as Redis, so every worker sees them). */
+class CacheDedupStore implements DedupStore
+{
+    public function has(string $key): bool
+    {
+        return Cache::has('ic:delivery:' . hash('sha256', $key));
+    }
+
+    public function add(string $key): void
+    {
+        Cache::put('ic:delivery:' . hash('sha256', $key), 1, now()->addDays(2));
+    }
+}
 
 class AfterCallWebhookController
 {
@@ -39,16 +60,25 @@ class AfterCallWebhookController
         } catch (WebhookPayloadError) {
             return response('', 400);
         }
-        if ($event instanceof UnknownEvent) {
-            return response('', 204); // an event type this receiver does not handle
+        if (!$event instanceof AfterCallEvent || $event->isTest) {
+            return response('', 204); // an event type this receiver does not handle, or the test send
         }
 
-        // Cache::add is atomic: true only for the first delivery of this call id.
-        if (!$event->isTest && Cache::add('ic:after-call:' . $event->callId, 1, now()->addDays(2))) {
-            // Queue the call id only: the job reads the call with getCall($callId), so no names,
-            // numbers or summaries sit in the queue or in failed jobs.
-            ProcessAfterCallEvent::dispatch($event->callId);
+        $dedup = new Deduplicator(new CacheDedupStore());
+        if ($dedup->seen($event)) {
+            return response('', 204); // an exact re-delivery we already stored
         }
+        try {
+            // The durable write, keyed on the call id: newer data replaces the row and re-opens it.
+            IcCall::updateOrCreate(['call_id' => Deduplicator::upsertKey($event)], ['done' => false, 'received_at' => now()]);
+        } catch (\Throwable) {
+            return response('', 503); // not remembered: the sender's retry is processed
+        }
+        $dedup->remember($event); // only after the write succeeded
+
+        // Queue the call id only: the job reads the call with getCall($callId), so no names, numbers or
+        // summaries sit in the queue or in failed jobs.
+        ProcessAfterCallEvent::dispatch($event->callId);
 
         return response('', 204);
     }

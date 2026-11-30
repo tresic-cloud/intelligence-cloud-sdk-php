@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.3.0 (2026-12-01)
+
+### What changed for callers
+
+- **Bad input never reaches the network.** Every helper of `$ic->accounts` and `$ic->conversations` checks its arguments before it signs in or sends anything. A 40-day window, `limit: 500` or `alerts(status: ...)` throw `InvalidRequestError` with no request made, even with the network down, and cost no sign-in. A value of the wrong type is refused by PHP's own types (a `TypeError`), also before any request.
+- **Token renewal never resends a refresh token that may have been used.** It is sent again only after a 429 or a failure where the request provably never left (cURL error 6 could not resolve, 7 could not connect, 35/51/58/60 TLS, 28 before any connection was made); after a 5xx, a timeout after sending, a connection reset, an unreadable answer or any failure without a cURL error number the client signs in instead. Sending a used refresh token ends every session of the login. README "Retries" has the whole mapping.
+- **`new Client(deadline: 120)`** bounds one API request, with its sign-in, renewal, retries and waits; when the time left cannot cover the next wait it stops at once (`RateLimitError`, `NetworkError` kind `"timeout"`, or the last 5xx). Each attempt gets at most `timeout` as Guzzle's `timeout` (and a fifth of it as `connect_timeout`). `clock:` replaces the clock in tests. `$ic->login()` signs in now and returns the user.
+- **Arguments are read once and type-checked.** A generator passed as `teams`, `userIds` or `phrases` is read a single time; an empty or wrongly shaped value anywhere in a spec or argument throws `InvalidRequestError` before any request.
+- **One retry policy, written down** (README "Retries"). Network failures and 5xx are now retried on sign-in too, and on token renewal when the request never left. A 429 whose `Retry-After` is longer than the wait limit throws `RateLimitError` at once with `$retryAfter` (a sign-in 429 with `Retry-After: 120` used to wait 60 seconds and then fail). `Retry-After` is read as seconds only; `RateLimitError::$retryAfter` is a float. User creation keeps retrying with its idempotency key.
+- **One error tree in every SDK language** (README "Errors"). New `NetworkError` (an `ApiError`, status 0, `$kind` `transport | timeout | decoding`, `$requestSent`; the Guzzle exception is never attached). `AccountError::find(ConflictError::class)` returns the first error of that class in the cause chain: a clashing line is `AccountError` → `ExtensionMappingError` → `ConflictError`. `FrontlineRequiredError` is a `WrongLoginError`.
+- **Events: store by call id and upsert.** A later After Call delivery for the same call can carry newer data. `Deduplicator::seen($event)` only checks whether this exact delivery (same event type, location, call id and canonical-JSON content) was remembered; `remember($event)` records it and is called after your durable write, so a delivery whose storage failed is processed when it is retried. Both take an event, a parsed body (array) or the raw body; a plain id throws `InvalidRequestError`. New `Webhooks::upsertKey($event)` (also `Deduplicator::upsertKey`) returns the call id (or alert id) to store under, and `Webhooks::deliveryKey($event)` the delivery key, which is the same text as the Python SDK's for the same event (a test pins three vectors). The README receiver section and `examples/webhook_receiver.php` follow this and use the path `/ic/after-call/{token}`.
+- **`PdoDedupStore`** keeps delivery keys in a table (schema in the README), has `createTable()`, and throws an error that names `createTable()` when the table is missing.
+- **First Alert payload is not final.** `Webhooks::parseFirstAlertEvent` (also `Conversations::parseFirstAlertEvent`) accepts any id of letters, digits, `-` and `_` up to 128 characters, kept as sent (it used to accept only UUIDs and lower-case them); the first of `alert_id`, `alert.id`, `id` that is present decides, and a top-level `alert_id` that is not a string is refused; `raw` holds the whole payload.
+- **`IntelligenceCloud\Testing\FakeApi`**: a supported fake API for your tests and CI, autoloaded, no development dependency. `client(role: 'admin' | 'user')`, fictional seed data (`seedCustomer`, `seedCalls`), failure knobs (`$connectorOutcome`, `failNext` for each HTTP and network failure, `failWrite`, `networkDown`, `rateLimit`, `expireAccessTokens`), a request log and `authLog()`, refresh-token reuse that ends every session as on the platform, and strict refusal of requests the published spec does not define, including value types, enums and formats of top-level fields. README "Testing your code" lists the whole supported surface; the SDK's own tests use it.
+- **Secrets**: `#[\SensitiveParameter]` is on every body or argument that can carry one: `createConnector`, `updateConnector`, `testConnector`, `saveResellerSmtpSettings`, `connectIdentityProvider`, `saveAfterCallWebhook`, `saveFirstAlertConfig`, `testFirstAlertWebhook`, `createCompanyUser`, and the webhook address arguments of `$ic->intelligence`; each is overridden in its API class so no generated frame shows the body in a trace. The 0.2.0 guarantees stand.
+- A `Customer` you got from a helper is kept up to date by `addTeam`, `setAlerts` and `setConnector` and used as it is, with no request (0.2.0 re-read the layout on every call); a company id makes the helper read it first. README "How many requests" gives the counts, pinned by a test, equal to the Python SDK's.
+- `addTeam`'s connector is not nullable.
+- Connector waits count the check intervals, so a replaced `sleeper` cannot spin for the whole timeout.
+- README: "Retries" with worst-case blocking time and the cURL mapping, "Testing your code", "Running helpers from more than one process" (a `flock` recipe and a database advisory lock), "How many requests", the error tree. SDK documentation links point to the SDK pages (https://docs.intelligence.cloud/sdk/, /sdk/quick-start, /sdk/reference, /sdk/events, /sdk/configuration, /sdk/downloads, /sdk/testing); API links stay https://docs.intelligence.cloud/api and https://docs.intelligence.cloud/reference.
+- Examples use one fictional customer, Riverbend Auto Group, and the variables `IC_ADMIN_EMAIL` / `IC_ADMIN_PASSWORD` and `IC_USER_EMAIL` / `IC_USER_PASSWORD`.
+
+### Breaking changes
+
+| 0.2.0 | 0.3.0 |
+|---|---|
+| `Deduplicator::isDuplicate($eventOrCallId)` and `isNew()` checked and recorded in one call, keyed on the call id | Removed, with no alias: `seen($event)` checks, `remember($event)` records after your write. A plain id throws `InvalidRequestError` |
+| A custom `DedupStore` needed `add(string $id): bool` | It needs `has(string $key): bool` and `add(string $key): void` |
+| `PdoDedupStore` table with a 64-character `id`, `received_at` and `processed_at` | One `id VARCHAR(512)` and `received_at`; `createTable()` creates it; an existing table needs `ALTER` (or a new table name) |
+| `FrontlineRequiredError` derived from `IntelligenceCloudError` only | It is a `WrongLoginError` |
+| A transport failure was an `ApiError` (status 0) with the Guzzle exception chained | It is a `NetworkError` (still an `ApiError`, status 0) with nothing chained |
+| `RateLimitError::$retryAfter` was an int and could come from an HTTP date | A float, read from a number of seconds only |
+| No overall time limit | `deadline: 120` seconds per API request (sign-in, renewal, retries and waits included); raise it for long Retry-After waits |
+| An id inside an app link could be any string | Links carry only ids of letters, digits, `-` and `_`; `reference()` refuses others and briefs with such an id have `link` null |
+| `parseFirstAlertEvent` refused non-UUID ids and lower-cased ids | Ids of letters, digits, `-` and `_` (at most 128), kept as sent |
+| A sign-in 429 always waited `loginRateLimitWait` once | It waits only when `Retry-After` fits that limit; otherwise throws at once |
+| Helpers signed in before checking arguments | They check first; with a bad argument no request is sent (your mocks may see fewer requests) |
+| A helper re-read the customer's layout on every call, also for a `Customer` you passed | It uses the `Customer` as given (kept current by `addTeam`, `setAlerts`, `setConnector`); a company id still reads first |
+| `addTeam(..., ?ConnectorSpec $connector, ...)` | `ConnectorSpec $connector` (a missing connector is a `TypeError`) |
+| A webhook receiver path of `/ic/{token}/after-call` in the examples | `/ic/after-call/{token}` (the path is yours to choose; the examples and docs use this one) |
+
 ## 0.2.0 (2026-11-29)
 
 Two new layers. `$ic->accounts` replaces `$ic->workflows`; `$ic->conversations` is new. Every generated resource method and every `$ic->intelligence` helper keeps its name and behaviour.

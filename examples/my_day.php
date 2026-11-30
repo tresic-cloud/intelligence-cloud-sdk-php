@@ -2,7 +2,7 @@
 /**
  * A person's day: today's calls, open tasks and alerts. The person's own login.
  *
- *   IC_DATA_EMAIL=… IC_DATA_PASSWORD=… php examples/my_day.php
+ *   IC_USER_EMAIL=… IC_USER_PASSWORD=… php examples/my_day.php
  *
  * Caller numbers are shown as their last four digits. The debug and string forms of a brief show
  * only its id and time, so this script prints the fields it means to show and logs nothing.
@@ -15,7 +15,7 @@ require __DIR__ . '/../vendor/autoload.php';
 use IntelligenceCloud\Client;
 use IntelligenceCloud\Exception\WrongLoginError;
 
-$ic = new Client(email: getenv('IC_DATA_EMAIL'), password: getenv('IC_DATA_PASSWORD'));
+$ic = new Client(email: getenv('IC_USER_EMAIL'), password: getenv('IC_USER_PASSWORD'));
 $conv = $ic->conversations;
 try {
     $me = $conv->me();
