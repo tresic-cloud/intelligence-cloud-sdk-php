@@ -6,7 +6,7 @@ namespace IntelligenceCloud\Api;
 
 use IntelligenceCloud\Api\Generated\UsersApiBase;
 use IntelligenceCloud\Client;
-use IntelligenceCloud\Exception\ApiError;
+use IntelligenceCloud\Exception\NetworkError;
 use IntelligenceCloud\Exception\ValidationError;
 
 /** User operations, plus lookups and read-merge-write helpers for locations and numbers. */
@@ -21,7 +21,7 @@ final class UsersApi extends UsersApiBase
      * @param array<string,mixed> $body
      * @return array<string,mixed>|null
      */
-    public function createCompanyUser(string $companyId, array $body, ?string $idempotencyKey = null): ?array
+    public function createCompanyUser(string $companyId, #[\SensitiveParameter] array $body, ?string $idempotencyKey = null): ?array
     {
         $key = $idempotencyKey ?? Client::uuid4();
         $email = isset($body['email']) && is_string($body['email']) ? $body['email'] : null;
@@ -42,9 +42,9 @@ final class UsersApi extends UsersApiBase
                 $this->updateCompanyUser($companyId, (string) $user['id'], ['location_ids' => array_values($body['location_ids'])]);
             }
             return $this->getCompanyUser($companyId, (string) $user['id']);
-        } catch (ApiError $e) {
+        } catch (NetworkError $e) {
             // A replayed create can come back undecodable: the user exists, read it back.
-            if ($e->status !== 0 || $email === null) {
+            if ($e->kind !== 'decoding' || $email === null) {
                 throw $e;
             }
             $user = $this->findUserByEmail($companyId, $email);

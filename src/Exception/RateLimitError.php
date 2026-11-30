@@ -11,7 +11,7 @@ class RateLimitError extends ApiError
         int $status,
         ?string $errorCode,
         string $message,
-        public readonly ?int $retryAfter = null,
+        public readonly ?float $retryAfter = null,
         ?string $requestId = null,
         ?string $operationId = null,
         bool $sdkText = false,

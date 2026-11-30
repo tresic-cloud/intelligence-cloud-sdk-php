@@ -40,8 +40,12 @@ use IntelligenceCloud\Internal\Ids;
  * stops part-way throws AccountError with the step it reached and the result so far. Alert email is
  * off for every person the helpers create, and Insights Hub "monitor all numbers" stays off.
  *
- * A helper that takes `$customer` accepts a Customer or a company id and always re-reads the layout
- * from the company id, so a Customer you hold is never out of date.
+ * A helper that takes `$customer` accepts a Customer or a company id. A Customer is used as it is, with
+ * no request (the one you got from a helper is kept up to date by `addTeam`, `setAlerts` and
+ * `setConnector`); a company id makes the helper read the layout first.
+ *
+ * Every helper checks all its arguments before it sends anything, sign-in included: bad input throws
+ * InvalidRequestError with no request made. Iterables (`teams`, `userIds`, `phrases`) are read once.
  */
 final class Accounts
 {
@@ -119,12 +123,122 @@ final class Accounts
     private function resolve(Customer|string $customer): CustomerDraft
     {
         if ($customer instanceof Customer) {
-            return $this->readLayout($customer->companyId);
+            return self::draftOf($customer);
         }
         if (trim($customer) !== '') {
             return $this->readLayout(trim($customer));
         }
         throw new InvalidRequestError('customer: a Customer or a company id');
+    }
+
+    /** The layout the helpers keep current for this Customer, or one built from its fields. */
+    private static function draftOf(Customer $customer): CustomerDraft
+    {
+        return $customer->live() ?? CustomerDraft::fromCustomer($customer);
+    }
+
+    /** With a Customer in hand, refuse an unknown team before any request (a company id needs a read first). */
+    private function earlyTeam(Customer|string $customer, Team|string $team): void
+    {
+        if ($customer instanceof Customer) {
+            $this->team(self::draftOf($customer), $team);
+        }
+    }
+
+    // ================================================================== argument checks (before any request)
+
+    private static function str(mixed $value, string $name, bool $required = true): ?string
+    {
+        if ($value === null && !$required) {
+            return null;
+        }
+        if (!is_string($value)) {
+            throw new InvalidRequestError($name . ': a string' . ($required ? '' : ' or null'));
+        }
+        $v = trim($value);
+        if ($required && $v === '') {
+            throw new InvalidRequestError($name . ' is required');
+        }
+        return $v;
+    }
+
+    /**
+     * An iterable argument read once into a list.
+     *
+     * @return list<mixed>
+     */
+    private static function items(mixed $value, string $name): array
+    {
+        if (!is_iterable($value)) {
+            throw new InvalidRequestError($name . ': a list');
+        }
+        return array_values(is_array($value) ? $value : iterator_to_array($value, false));
+    }
+
+    private static function checkCustomerRef(mixed $customer): void
+    {
+        if ($customer instanceof Customer) {
+            if ($customer->companyId === '') {
+                throw new InvalidRequestError('customer.companyId is required');
+            }
+            return;
+        }
+        if (!is_string($customer) || trim($customer) === '') {
+            throw new InvalidRequestError('customer: a Customer or a company id');
+        }
+    }
+
+    private static function checkTeamRef(mixed $team, bool $required = true): void
+    {
+        if ($team === null && !$required) {
+            return;
+        }
+        if ($team instanceof Team) {
+            return;
+        }
+        if (!is_string($team) || trim($team) === '') {
+            throw new InvalidRequestError('team: a Team, its location id or its name');
+        }
+    }
+
+    private static function checkPerson(PersonSpec $person): void
+    {
+        if (!str_contains((string) self::str($person->email, 'person.email'), '@')) {
+            throw new InvalidRequestError('person.email: an email address');
+        }
+        self::str($person->firstName, 'person.firstName');
+        self::str($person->lastName, 'person.lastName');
+        self::str($person->phoneNumber, 'person.phoneNumber', false);
+        if (!in_array($person->authMethod, ['password', 'sso'], true)) {
+            throw new InvalidRequestError('person.authMethod: "password" or "sso"');
+        }
+    }
+
+    private static function checkTeamSpec(TeamSpec $team): void
+    {
+        foreach (['name', 'street', 'city', 'state', 'country', 'zipcode', 'vertical'] as $f) {
+            self::str($team->$f, 'team.' . $f);
+        }
+    }
+
+    private static function checkConnectorLocal(?ConnectorSpec $cs, bool $required = false): void
+    {
+        if ($cs === null) {
+            if ($required) {
+                throw new InvalidRequestError('A connector is required: pass a ConnectorSpec');
+            }
+            return;
+        }
+        self::str($cs->type, 'connector.type');
+        self::str($cs->name, 'connector.name', false);
+        if ($cs->timeout < 0) {
+            throw new InvalidRequestError('connector.timeout: a number of seconds');
+        }
+    }
+
+    private static function checkUserId(mixed $userId): void
+    {
+        self::str($userId, 'userId');
     }
 
     private function team(CustomerDraft $cust, Team|string $team): TeamDraft
@@ -171,12 +285,11 @@ final class Accounts
         throw new InvalidRequestError(sprintf('Unknown vertical "%s": use an id or key from locations->listVerticals()', $vertical));
     }
 
+    /** The local checks, then the type against the API's list (one request, cached). */
     private function checkConnector(?ConnectorSpec $cs, bool $required = false): void
     {
+        self::checkConnectorLocal($cs, $required);
         if ($cs === null) {
-            if ($required) {
-                throw new InvalidRequestError('A connector is required: pass a ConnectorSpec');
-            }
             return;
         }
         if ($this->connectorTypes === null) {
@@ -212,11 +325,7 @@ final class Accounts
 
     private static function line(?string $value, string $name = 'line'): string
     {
-        $v = $value !== null ? trim($value) : '';
-        if ($v === '') {
-            throw new InvalidRequestError($name . ' is required');
-        }
-        return $v;
+        return (string) self::str($value, $name);
     }
 
     private static function setting(?AlertSettings $alerts, string $key): ?AlertSetting
@@ -228,33 +337,40 @@ final class Accounts
         };
     }
 
-    private static function checkAlerts(?AlertSettings $alerts): void
+    /** The settings checked and copied, with `phrases` read once into a list. */
+    private static function checkAlerts(?AlertSettings $alerts): ?AlertSettings
     {
         if ($alerts === null) {
-            return;
+            return null;
         }
+        $out = [];
         foreach (self::RULES as $key => $d) {
             $s = self::setting($alerts, $key);
             if ($s === null) {
+                $out[$key] = null;
                 continue;
             }
             if ($s->sentimentBelow !== null && ($s->sentimentBelow < -100 || $s->sentimentBelow > -1)) {
                 throw new InvalidRequestError(sprintf('alerts.%s.sentimentBelow: a whole number from -100 to -1', $key));
             }
+            $phrases = null;
             if ($s->phrases !== null) {
                 if (!$d['phrases']) {
                     throw new InvalidRequestError(sprintf('alerts.%s has no phrases; set sentimentBelow only', $key));
                 }
-                foreach ($s->phrases as $p) {
+                $phrases = self::items($s->phrases, sprintf('alerts.%s.phrases', $key));
+                foreach ($phrases as $p) {
                     if (!is_string($p)) {
                         throw new InvalidRequestError(sprintf('alerts.%s.phrases must be a list of strings', $key));
                     }
                 }
-                if (array_filter($s->phrases, static fn (string $p) => trim($p) !== '') === []) {
+                if (array_filter($phrases, static fn (string $p) => trim($p) !== '') === []) {
                     throw new InvalidRequestError(sprintf('alerts.%s.phrases is empty; pass null to keep the current phrases', $key));
                 }
             }
+            $out[$key] = new AlertSetting($phrases, $s->sentimentBelow);
         }
+        return new AlertSettings($out['customer_threat'], $out['upset_customer'], $out['low_sentiment']);
     }
 
     /**
@@ -411,6 +527,7 @@ final class Accounts
      */
     public function getCustomer(string $companyId): Customer
     {
+        self::checkCustomerRef($companyId);
         return $this->readLayout($companyId)->freeze();
     }
 
@@ -538,20 +655,25 @@ final class Accounts
      */
     public function createCustomer(CustomerSpec $spec): Customer
     {
-        $me = $this->requireAdmin();
         $c = $this->c;
-        if (trim((string) $spec->admin->phoneNumber) === '') {
-            throw new InvalidRequestError('admin.phoneNumber is required for the primary contact');
-        }
-        self::checkAlerts($spec->alerts);
-        $this->checkConnector($spec->connector);
-        $resellerId = $spec->resellerId ?: ($me['reseller_id'] ?? null);
-        if (!$resellerId) {
-            throw new InvalidRequestError('resellerId is required (this login has none)');
+        self::str($spec->companyName, 'companyName');
+        self::checkPerson($spec->admin);
+        self::str($spec->admin->phoneNumber, 'admin.phoneNumber');
+        self::checkTeamSpec($spec->team);
+        $alerts = self::checkAlerts($spec->alerts);
+        self::checkConnectorLocal($spec->connector);
+        foreach (['resellerId', 'companyCode', 'companyId', 'ssoDomain'] as $f) {
+            self::str($spec->$f, $f, false);
         }
         $mgmtName = $spec->companyName . self::MANAGEMENT_SUFFIX;
         if ($spec->team->name === $mgmtName) {
             throw new InvalidRequestError(sprintf('"%s" is the Management location; name the team differently', $mgmtName));
+        }
+        $me = $this->requireAdmin();
+        $this->checkConnector($spec->connector);
+        $resellerId = $spec->resellerId ?: ($me['reseller_id'] ?? null);
+        if (!$resellerId) {
+            throw new InvalidRequestError('resellerId is required (this login has none)');
         }
         $this->verticalId($spec->team->vertical); // unknown verticals are refused before any write
 
@@ -630,7 +752,7 @@ final class Accounts
             $this->ensureGroups($mgmt, $result);
 
             $run->step = 'rules';
-            $this->ensureRules($team, $this->settingsFrom($spec->alerts), $result);
+            $this->ensureRules($team, self::settingsFrom($alerts), $result);
 
             $run->step = 'insights_hub';
             $this->ensureInsightsHub($team);
@@ -960,11 +1082,14 @@ final class Accounts
      * groups, rules (copying the phrases and levels of the first team's rules, except where
      * `$alerts` sets them) and Insights Hub setup. The rules are created switched off.
      */
-    public function addTeam(Customer|string $customer, TeamSpec $team, ?ConnectorSpec $connector, ?AlertSettings $alerts = null, bool $reactivate = false): Team
+    public function addTeam(Customer|string $customer, TeamSpec $team, ConnectorSpec $connector, ?AlertSettings $alerts = null, bool $reactivate = false): Team
     {
+        self::checkCustomerRef($customer);
+        self::checkTeamSpec($team);
+        self::checkConnectorLocal($connector, true);
+        $alerts = self::checkAlerts($alerts);
         $this->requireAdmin();
         $this->checkConnector($connector, true);
-        self::checkAlerts($alerts);
         $cust = $this->resolve($customer);
         if ($cust->management !== null && $team->name === $cust->management->name) {
             throw new InvalidRequestError('That name is the Management location; name the team differently');
@@ -1005,6 +1130,18 @@ final class Accounts
             $this->ensureRules($new, $settings, $cust);
             $run->step = 'insights_hub';
             $this->ensureInsightsHub($new);
+            $at = null;
+            foreach ($cust->teams as $i => $t) {
+                if ($t->locationId === $new->locationId) {
+                    $at = $i;
+                }
+            }
+            if ($at === null) {
+                $cust->teams[] = $new;
+            } else {
+                $cust->teams[$at] = $new;
+            }
+            $cust->pending = $this->pending($cust);
         } catch (IntelligenceCloudError $e) {
             $this->stop($run, $e);
         }
@@ -1022,8 +1159,16 @@ final class Accounts
      */
     public function setAlerts(Customer|string $customer, AlertSettings $alerts, Team|string|null $team = null): array
     {
+        self::checkCustomerRef($customer);
+        self::checkTeamRef($team, false);
+        $alerts = self::checkAlerts($alerts);
+        if ($alerts->customerThreat === null && $alerts->upsetCustomer === null && $alerts->lowSentiment === null) {
+            throw new InvalidRequestError('alerts sets nothing: give at least one AlertSetting');
+        }
+        if ($team !== null) {
+            $this->earlyTeam($customer, $team);
+        }
         $this->requireAdmin();
-        self::checkAlerts($alerts);
         $cust = $this->resolve($customer);
         $teams = $this->teamsFor($cust, $team);
         $settings = self::settingsFrom($alerts);
@@ -1036,6 +1181,7 @@ final class Accounts
                 $run->step = 'rules:' . $t->name;
                 array_push($changed, ...$this->ensureRules($t, $settings, null));
             }
+            $cust->pending = $this->pending($cust);
         } catch (IntelligenceCloudError $e) {
             $this->stop($run, $e);
         }
@@ -1051,6 +1197,12 @@ final class Accounts
      */
     public function setConnector(Customer|string $customer, ConnectorSpec $connector, Team|string|null $team = null): array
     {
+        self::checkCustomerRef($customer);
+        self::checkTeamRef($team, false);
+        self::checkConnectorLocal($connector, true);
+        if ($team !== null) {
+            $this->earlyTeam($customer, $team);
+        }
         $this->requireAdmin();
         $this->checkConnector($connector, true);
         $cust = $this->resolve($customer);
@@ -1106,6 +1258,11 @@ final class Accounts
      */
     public function activateAlerts(Customer|string $customer, Team|string|null $team = null): AlertActivation
     {
+        self::checkCustomerRef($customer);
+        self::checkTeamRef($team, false);
+        if ($team !== null) {
+            $this->earlyTeam($customer, $team);
+        }
         $this->requireAdmin();
         $cust = $this->resolve($customer);
         $on = [];
@@ -1421,10 +1578,15 @@ final class Accounts
      */
     public function listMembers(Customer|string $customer, ?string $license = null, Team|string|null $team = null): array
     {
-        $this->requireAdmin();
+        self::checkCustomerRef($customer);
+        self::checkTeamRef($team, false);
         if ($license !== null && !in_array($license, self::LICENSES, true)) {
             throw new InvalidRequestError(sprintf('license: one of [%s]', implode(', ', self::LICENSES)));
         }
+        if ($team !== null) {
+            $this->earlyTeam($customer, $team);
+        }
+        $this->requireAdmin();
         return $this->members($this->resolve($customer), $license, $team);
     }
 
@@ -1448,6 +1610,7 @@ final class Accounts
     /** People by license and the number of teams (Management is not counted). */
     public function licenseReport(Customer|string $customer): LicenseReport
     {
+        self::checkCustomerRef($customer);
         $this->requireAdmin();
         $cust = $this->resolve($customer);
         $by = array_fill_keys(self::LICENSES, []);
@@ -1750,10 +1913,14 @@ final class Accounts
      */
     public function addBaseUser(Customer|string $customer, PersonSpec $person, Team|string $team, string $line, bool $invite = true): Member
     {
+        self::checkCustomerRef($customer);
+        self::checkPerson($person);
+        self::checkTeamRef($team);
+        $line = self::line($line);
+        $this->earlyTeam($customer, $team);
         $this->requireAdmin();
         $cust = $this->resolve($customer);
         $t = $this->team($cust, $team);
-        $line = self::line($line);
         $this->needConnector($t);
         $this->checkExisting($cust, $person->email, 'base_user');
         $result = new MemberDraft('', $person->email, 'base_user', [$t->locationId], [$line]);
@@ -1789,18 +1956,27 @@ final class Accounts
      *
      * @param list<Team|string> $teams one or more teams
      */
-    public function addBaseManager(Customer|string $customer, PersonSpec $person, array $teams, ?string $line = null, bool $companyReports = false, bool $invite = true): Member
+    public function addBaseManager(Customer|string $customer, PersonSpec $person, iterable $teams, ?string $line = null, bool $companyReports = false, bool $invite = true): Member
     {
-        $this->requireAdmin();
-        $cust = $this->resolve($customer);
+        self::checkCustomerRef($customer);
+        self::checkPerson($person);
+        $teams = self::items($teams, 'teams');
         if ($teams === []) {
             throw new InvalidRequestError('teams: a list of one or more teams');
         }
+        foreach ($teams as $x) {
+            self::checkTeamRef($x);
+        }
+        $own = $line !== null ? self::line($line) : null;
+        foreach ($teams as $x) {
+            $this->earlyTeam($customer, $x);
+        }
+        $this->requireAdmin();
+        $cust = $this->resolve($customer);
         $ts = self::dedupeTeams(array_map(fn ($x) => $this->team($cust, $x), array_values($teams)));
         if ($cust->management === null) {
             throw new InvalidRequestError('This customer has no Management location: run createCustomer again');
         }
-        $own = $line !== null ? self::line($line) : null;
         if ($own !== null) {
             $this->needConnector($cust->management);
         }
@@ -1833,10 +2009,12 @@ final class Accounts
      */
     public function addIntegrationUser(Customer|string $customer, PersonSpec $person, bool $invite = true): Member
     {
-        $this->requireAdmin();
+        self::checkCustomerRef($customer);
+        self::checkPerson($person);
         if ($person->authMethod !== 'password') {
             throw new InvalidRequestError('An integration user signs in with a password: set authMethod to "password"');
         }
+        $this->requireAdmin();
         $cust = $this->resolve($customer);
         if ($cust->teams === []) {
             throw new InvalidRequestError('This customer has no team');
@@ -1902,12 +2080,29 @@ final class Accounts
      *
      * @param list<Team|string>|null $teams
      */
-    public function changeLicense(Customer|string $customer, string $userId, string $to, ?array $teams = null, ?string $line = null): Member
+    public function changeLicense(Customer|string $customer, string $userId, string $to, ?iterable $teams = null, ?string $line = null): Member
     {
-        $this->requireAdmin();
+        self::checkCustomerRef($customer);
+        self::checkUserId($userId);
         if (!in_array($to, ['base_user', 'base_manager'], true)) {
             throw new InvalidRequestError('to: "base_user" or "base_manager"');
         }
+        if ($teams !== null) {
+            $teams = self::items($teams, 'teams');
+            if ($teams === []) {
+                throw new InvalidRequestError('teams: a list of one or more teams');
+            }
+            foreach ($teams as $x) {
+                self::checkTeamRef($x);
+            }
+            foreach ($teams as $x) {
+                $this->earlyTeam($customer, $x);
+            }
+        }
+        if ($line !== null) {
+            self::line($line);
+        }
+        $this->requireAdmin();
         $cust = $this->resolve($customer);
         if ($cust->management === null) {
             throw new InvalidRequestError('This customer has no Management location: run createCustomer again');
@@ -2063,6 +2258,20 @@ final class Accounts
      */
     public function moveUser(Customer|string $customer, string $userId, Team|string $fromTeam, Team|string $toTeam): Member
     {
+        self::checkCustomerRef($customer);
+        self::checkUserId($userId);
+        self::checkTeamRef($fromTeam);
+        self::checkTeamRef($toTeam);
+        $id = static fn (Team|string $t): string => $t instanceof Team ? $t->locationId : $t;
+        if ($id($fromTeam) === $id($toTeam)) {
+            throw new InvalidRequestError('fromTeam and toTeam are the same team');
+        }
+        if ($customer instanceof Customer) {
+            $d = self::draftOf($customer);
+            if ($this->team($d, $fromTeam)->locationId === $this->team($d, $toTeam)->locationId) {
+                throw new InvalidRequestError('fromTeam and toTeam are the same team');
+            }
+        }
         $this->requireAdmin();
         $cust = $this->resolve($customer);
         $src = $this->team($cust, $fromTeam);
@@ -2175,9 +2384,14 @@ final class Accounts
      */
     public function changeLine(Customer|string $customer, string $userId, string $old, string $new): Member
     {
-        $this->requireAdmin();
+        self::checkCustomerRef($customer);
+        self::checkUserId($userId);
         $old = self::line($old, 'old');
         $new = self::line($new, 'new');
+        if ($old === $new) {
+            throw new InvalidRequestError('old and new are the same line');
+        }
+        $this->requireAdmin();
         $cust = $this->resolve($customer);
         [$p, $people] = $this->person($cust, $userId);
         $result = self::member($p);
@@ -2258,6 +2472,8 @@ final class Accounts
      */
     public function removeUser(Customer|string $customer, string $userId, bool $keepLines = false): RemovalSummary
     {
+        self::checkCustomerRef($customer);
+        self::checkUserId($userId);
         $this->requireAdmin();
         $cust = $this->resolve($customer);
         [$p, $people] = $this->person($cust, $userId, true);
@@ -2315,8 +2531,15 @@ final class Accounts
      * @param list<string>|null $userIds
      * @return list<string>
      */
-    public function sendInvitations(Customer|string $customer, ?array $userIds = null): array
+    public function sendInvitations(Customer|string $customer, ?iterable $userIds = null): array
     {
+        self::checkCustomerRef($customer);
+        if ($userIds !== null) {
+            $userIds = self::items($userIds, 'userIds');
+            foreach ($userIds as $u) {
+                self::checkUserId($u);
+            }
+        }
         $this->requireAdmin();
         $cust = $this->resolve($customer);
         $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
@@ -2359,6 +2582,7 @@ final class Accounts
      */
     public function syncLines(Customer|string $customer, bool $dryRun = false): LineSyncReport
     {
+        self::checkCustomerRef($customer);
         $this->requireAdmin();
         $cust = $this->resolve($customer);
         $people = $this->index($cust);
@@ -2433,6 +2657,7 @@ final class Accounts
      */
     public function offboardCustomer(Customer|string $customer, bool $deactivateCompany = true): OffboardSummary
     {
+        self::checkCustomerRef($customer);
         $this->requireAdmin();
         $cust = $this->resolve($customer);
         $c = $this->c;

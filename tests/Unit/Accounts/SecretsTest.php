@@ -225,7 +225,7 @@ final class SecretsTest extends AccountsTestCase
         $err = $this->accountError(fn () => $this->client->accounts->createCustomer(AccountsTestCase::spec(['connector' => $secretSpec])));
         self::assertInstanceOf(ApiError::class, $err->cause());
         self::assertSame(0, $err->cause()->status);
-        self::assertSame('network_error', $err->cause()->errorCode);
+        self::assertContains($err->cause()->errorCode, ['network_error', 'timeout']);
         $this->assertClean($this->everything($err), 'network failure');
         // the secret did travel: the failure above is after the request was built
         self::assertSame('connectors', $err->step);

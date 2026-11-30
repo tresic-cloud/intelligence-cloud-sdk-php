@@ -100,11 +100,38 @@ final class Conversations
 
     private function link(string $kind, string $id): ?string
     {
-        if ($id === '') {
-            return null;
+        if (!Ids::isPlain($id)) {
+            return null; // only plain ids go into an app link
         }
         $page = $kind === 'call' ? 'after-call-copilot/calls' : 'first-alert-copilot/alerts';
         return sprintf('%s/%s/%s', $this->c->appUrl, $page, rawurlencode($id));
+    }
+
+    private static function id(string $value, string $name): string
+    {
+        if (trim($value) === '') {
+            throw new InvalidRequestError($name . ': a non-empty id');
+        }
+        return trim($value);
+    }
+
+    private static function checkTeam(TeamRef|string|null $team): void
+    {
+        if (is_string($team) && trim($team) === '') {
+            throw new InvalidRequestError('team: a TeamRef, a location id or a team name');
+        }
+    }
+
+    /** A date or "YYYY-MM-DD", the same on every PHP version. */
+    private static function checkDue(\DateTimeInterface|string|null $due): void
+    {
+        if ($due === null || $due instanceof \DateTimeInterface) {
+            return;
+        }
+        if (preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $due, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+            return;
+        }
+        throw new InvalidRequestError('due: a date (YYYY-MM-DD)');
     }
 
     private static function limit(int $limit, int $top): int
@@ -360,10 +387,11 @@ final class Conversations
         ?string $search = null,
         int $limit = 50,
     ): array {
-        $this->requireUser();
         $limit = self::limit($limit, self::MAX_LIMIT);
         [$start, $end] = $this->window($day, $since, $until);
         $term = Intelligence::searchTerm($number, $search);
+        self::checkTeam($team);
+        $this->requireUser();
         $lid = $this->teamId($team);
         $rows = $this->pages(fn (int $n, ?string $cur) => $this->c->calls->listCalls([
             'date_from' => $start, 'date_to' => $end, 'search' => $term, 'location_id' => $lid, 'limit' => $n, 'cursor' => $cur,
@@ -377,6 +405,7 @@ final class Conversations
      */
     public function brief(string $callId): CallBrief
     {
+        $callId = self::id($callId, 'callId');
         $this->requireUser();
         $data = Client::unwrap($this->c->calls->getCall($callId)) ?? [];
         $f = $this->briefFields($data);
@@ -421,6 +450,7 @@ final class Conversations
      */
     public function transcript(string $callId): array
     {
+        $callId = self::id($callId, 'callId');
         $this->requireUser();
         return (Client::unwrap($this->c->calls->getCallTranscript($callId)) ?? [])['transcript'] ?? [];
     }
@@ -431,6 +461,7 @@ final class Conversations
      */
     public function recordingLink(string $callId): ?RecordingLink
     {
+        $callId = self::id($callId, 'callId');
         $this->requireUser();
         return $this->c->intelligence->getRecordingUrl($callId);
     }
@@ -442,10 +473,13 @@ final class Conversations
      */
     public function callerHistory(string $number, int $limit = 10): array
     {
-        $this->requireUser();
         $limit = self::limit($limit, self::MAX_HISTORY);
+        if (trim($number) === '') {
+            throw new InvalidRequestError('number is required');
+        }
         $term = Intelligence::searchTerm($number, null);
         [$start, $end] = $this->window(null, null, null, self::MAX_WINDOW_DAYS);
+        $this->requireUser();
         $rows = $this->pages(fn (int $n, ?string $cur) => $this->c->calls->listCalls([
             'date_from' => $start, 'date_to' => $end, 'search' => $term, 'limit' => $n, 'cursor' => $cur,
         ]), $limit);
@@ -461,6 +495,8 @@ final class Conversations
      */
     public function openTasks(\DateTimeInterface|string|null $due = null, TeamRef|string|null $team = null): array
     {
+        self::checkDue($due);
+        self::checkTeam($team);
         $this->requireUser();
         $lid = $this->teamId($team);
         $rows = $this->pages(fn (int $n, ?string $cur) => $this->c->tasks->listTasks([
@@ -482,12 +518,13 @@ final class Conversations
         ?string $status = null,
         int $limit = 50,
     ): array {
-        $this->requireUser();
         if ($status !== null) {
             throw new InvalidRequestError('status: the API has no alert status filter yet');
         }
         $limit = self::limit($limit, self::MAX_LIMIT);
         [$start, $end] = $this->window(null, $since, $until);
+        self::checkTeam($team);
+        $this->requireUser();
         $lid = $this->teamId($team);
         $rows = $this->pages(fn (int $n, ?string $cur) => $this->c->alerts->listAlerts([
             'date_from' => $start, 'date_to' => $end, 'location_id' => $lid, 'limit' => $n, 'cursor' => $cur,
@@ -498,8 +535,8 @@ final class Conversations
     /** One alert with its call brief, or null when this login cannot see it. */
     public function alert(string $alertId): ?AlertBrief
     {
+        $aid = strtolower(self::id($alertId, 'alertId'));
         $this->requireUser();
-        $aid = strtolower(trim($alertId));
         $page = $this->c->alerts->listAlerts(['search' => $aid, 'limit' => 10]);
         $row = null;
         foreach ($page->items as $a) {
@@ -521,12 +558,13 @@ final class Conversations
      */
     public function teamView(TeamRef|string $team, \DateTimeInterface|string|null $day = null, \DateTimeInterface|string|null $since = null, \DateTimeInterface|string|null $until = null): TeamView
     {
+        self::checkTeam($team);
+        [$start, $end] = $this->window($day, $since, $until);
         $this->requireUser();
         $lid = $this->teamId($team);
         if ($lid === null) {
             throw new InvalidRequestError('team is required');
         }
-        [$start, $end] = $this->window($day, $since, $until);
         $first = $this->c->calls->listCalls(['date_from' => $start, 'date_to' => $end, 'location_id' => $lid, 'limit' => self::PAGE]);
         $rows = $first->items;
         if ($first->hasMore && $first->nextCursor) {
@@ -561,8 +599,9 @@ final class Conversations
      */
     public function topics(\DateTimeInterface|string|null $since = null, \DateTimeInterface|string|null $until = null, TeamRef|string|null $team = null): TopicsView
     {
-        $this->requireUser();
         [$start, $end] = $this->window(null, $since, $until, 7);
+        self::checkTeam($team);
+        $this->requireUser();
         $lid = $this->teamId($team);
         $data = Client::unwrap($this->c->insights->getInsightsDashboard(['start' => $start, 'end' => $end, 'location_id' => $lid])) ?? [];
         $stats = $data['stats'] ?? [];
@@ -601,6 +640,9 @@ final class Conversations
             [$kind, $item] = ['call', trim($callOrAlert)];
         } else {
             throw new InvalidRequestError('reference: a CallBrief, an AlertBrief, a FirstAlertEvent or a call id');
+        }
+        if (!Ids::isPlain($item)) {
+            throw new InvalidRequestError("reference: an id of letters, digits, '-' and '_' (at most 128)");
         }
         return new Reference($kind, $item, $this->link($kind, $item));
     }

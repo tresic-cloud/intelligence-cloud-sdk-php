@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace IntelligenceCloud\Accounts;
 
 /**
- * A customer as read back: one company with a Management location and its teams. A Customer is a
- * snapshot. Helpers that take one re-read the layout from its company id, so one you hold from
- * before an `addTeam` or `setConnector` is never stale.
+ * A customer as read back: one company with a Management location and its teams.
+ *
+ * A helper that takes a Customer uses it as it is, with no request: the Customer you got from a helper
+ * (createCustomer, getCustomer) is kept up to date inside this process by `addTeam`, `setAlerts` and
+ * `setConnector`, as in the other SDKs. A company id makes the helper read the layout first. After
+ * another process has changed the customer, read it again with `getCustomer`. The public fields are a
+ * snapshot from when the helper returned.
  */
 final class Customer
 {
@@ -28,6 +32,20 @@ final class Customer
         public readonly ?array $ssoTxtRecord = null,
         public readonly array $created = [],
         public readonly array $existing = [],
+        private readonly ?CustomerDraft $live = null,
     ) {
+    }
+
+    /** @internal the layout the helpers keep current */
+    public function live(): ?CustomerDraft
+    {
+        return $this->live;
+    }
+
+    /** @return array<string,mixed> */
+    public function __debugInfo(): array
+    {
+        return ['companyId' => $this->companyId, 'management' => $this->management, 'teams' => $this->teams, 'pending' => $this->pending,
+            'ssoDomainId' => $this->ssoDomainId, 'ssoTxtRecord' => $this->ssoTxtRecord, 'created' => $this->created, 'existing' => $this->existing];
     }
 }

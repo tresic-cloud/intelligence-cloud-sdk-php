@@ -38,7 +38,7 @@ final class ErrorsTest extends TestCase
 
     public function testTheVersion(): void
     {
-        self::assertSame('0.2.0', Client::VERSION);
+        self::assertSame('0.3.0', Client::VERSION);
     }
 
     public function testTheDefaultAppAddressAndTheMaskingDefault(): void

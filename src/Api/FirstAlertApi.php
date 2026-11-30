@@ -21,12 +21,24 @@ final class FirstAlertApi extends FirstAlertApiBase
      * @param array<string,mixed> $body
      * @return array<string,mixed>|null
      */
-    public function saveFirstAlertConfig(string $locationId, array $body): ?array
+    public function saveFirstAlertConfig(string $locationId, #[\SensitiveParameter] array $body): ?array
     {
         if (!array_key_exists('webhook_url', $body)) {
             throw new InvalidRequestError('saveFirstAlertConfig: send webhook_url every time (null to clear). The API clears it when it is left out.');
         }
-        return parent::saveFirstAlertConfig($locationId, $body);
+        return $this->c->call('saveFirstAlertConfig', ['locationId' => $locationId], [], $body);
+    }
+
+    /**
+     * Test the alert webhook. `POST /locations/{locationId}/first-alert/config/test-webhook`. The body
+     * carries the webhook address, which is a secret: it is kept out of exception traces.
+     *
+     * @param array<string,mixed> $body
+     * @return array<string,mixed>|null
+     */
+    public function testFirstAlertWebhook(string $locationId, #[\SensitiveParameter] array $body): ?array
+    {
+        return $this->c->call('testFirstAlertWebhook', ['locationId' => $locationId], [], $body);
     }
 
     /**
@@ -106,7 +118,7 @@ final class FirstAlertApi extends FirstAlertApiBase
      * @param list<array<string,mixed>> $mappings
      * @return array<string,mixed>|null
      */
-    private function save(string $locationId, array $cfg, array $mappings): ?array
+    private function save(string $locationId, #[\SensitiveParameter] array $cfg, array $mappings): ?array
     {
         return $this->saveFirstAlertConfig($locationId, ['webhook_url' => $cfg['webhook_url'] ?? null, 'connector_mappings' => $mappings]);
     }

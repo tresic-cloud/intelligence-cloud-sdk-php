@@ -346,7 +346,7 @@ final class Intelligence
      *
      * @return array<string,mixed>|null
      */
-    public function setAfterCallWebhook(string $locationId, string $url, bool $enabled = true): ?array
+    public function setAfterCallWebhook(string $locationId, #[\SensitiveParameter] string $url, bool $enabled = true): ?array
     {
         self::https($url);
         return Client::unwrap($this->c->webhooks->saveAfterCallWebhook($locationId, ['webhook_url' => $url, 'enabled' => $enabled]));
@@ -371,7 +371,7 @@ final class Intelligence
      *
      * @return array<string,mixed>|null
      */
-    public function setFirstAlertWebhook(string $locationId, ?string $url): ?array
+    public function setFirstAlertWebhook(string $locationId, #[\SensitiveParameter] ?string $url): ?array
     {
         if ($url !== null) {
             self::https($url);
@@ -385,7 +385,7 @@ final class Intelligence
     }
 
     /** Send a test to $url (default: the saved URL). */
-    public function testFirstAlertWebhook(string $locationId, ?string $url = null): WebhookTestResult
+    public function testFirstAlertWebhook(string $locationId, #[\SensitiveParameter] ?string $url = null): WebhookTestResult
     {
         $target = $url ?? $this->getFirstAlertWebhook($locationId);
         if ($target === null || $target === '') {
@@ -481,7 +481,7 @@ final class Intelligence
         return array_filter($a, static fn ($v) => $v !== null);
     }
 
-    private static function https(string $url): void
+    private static function https(#[\SensitiveParameter] string $url): void
     {
         if (stripos($url, 'https://') !== 0) {
             throw new InvalidRequestError('Webhook URLs must use HTTPS.');

@@ -18,6 +18,27 @@ class AccountError extends IntelligenceCloudError
         parent::__construct(sprintf('Stopped at step "%s": %s. Run the helper again to continue.', $step, $cause->getMessage()), 0, $cause);
     }
 
+    /**
+     * The first error of $class in the cause chain (the cause, its previous, ...), or null. A line
+     * another location holds arrives as AccountError -> ExtensionMappingError -> ConflictError:
+     * `$err->find(ConflictError::class)` returns the ConflictError.
+     *
+     * @template T of \Throwable
+     * @param class-string<T> $class
+     * @return T|null
+     */
+    public function find(string $class): ?\Throwable
+    {
+        $seen = [];
+        for ($e = $this->getPrevious(); $e !== null && !isset($seen[spl_object_id($e)]); $e = $e->getPrevious()) {
+            $seen[spl_object_id($e)] = true;
+            if ($e instanceof $class) {
+                return $e;
+            }
+        }
+        return null;
+    }
+
     /** The error that stopped the helper. */
     public function cause(): \Throwable
     {

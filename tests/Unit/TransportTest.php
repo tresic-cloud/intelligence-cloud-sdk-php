@@ -42,7 +42,7 @@ final class TransportTest extends TestCase
             self::fail('expected RateLimitError');
         } catch (RateLimitError $e) {
             self::assertSame(429, $e->status);
-            self::assertSame(1, $e->retryAfter);
+            self::assertSame(1.0, $e->retryAfter);
         }
         self::assertCount(3, $this->sleeps);
     }
@@ -52,10 +52,11 @@ final class TransportTest extends TestCase
         $ic = $this->scripted([self::login(), new Response(502), new Response(503), self::json(200, ['data' => []])]);
         $ic->products->listProducts();
         self::assertCount(2, $this->sleeps);
-        self::assertGreaterThanOrEqual(0.25, $this->sleeps[0]);
-        self::assertLessThanOrEqual(0.5, $this->sleeps[0]);
-        self::assertGreaterThanOrEqual(0.5, $this->sleeps[1]);
-        self::assertLessThanOrEqual(1.0, $this->sleeps[1]);
+        // about 0.5, 1, 2 seconds plus up to half again
+        self::assertGreaterThanOrEqual(0.5, $this->sleeps[0]);
+        self::assertLessThanOrEqual(0.75, $this->sleeps[0]);
+        self::assertGreaterThanOrEqual(1.0, $this->sleeps[1]);
+        self::assertLessThanOrEqual(1.5, $this->sleeps[1]);
     }
 
     public function testDoesNotRetry5xxOnNonIdempotentCreate(): void

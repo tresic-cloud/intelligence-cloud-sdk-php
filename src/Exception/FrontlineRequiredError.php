@@ -4,15 +4,19 @@ declare(strict_types=1);
 
 namespace IntelligenceCloud\Exception;
 
-/** The login is not a frontline user, so conversation data would come back empty. */
-class FrontlineRequiredError extends IntelligenceCloudError
+/**
+ * The login is not a frontline user, so conversation data would come back empty. A WrongLoginError,
+ * kept under this name for `$ic->intelligence`.
+ */
+class FrontlineRequiredError extends WrongLoginError
 {
-    public function __construct(public readonly ?string $role)
+    public function __construct(?string $role)
     {
-        parent::__construct(sprintf(
+        parent::__construct($role, 'user');
+        $this->message = sprintf(
             'This login has role "%s". Conversation data endpoints return empty lists to admin logins: '
             . 'sign in with a frontline integration user.',
             $role ?? 'unknown',
-        ));
+        );
     }
 }

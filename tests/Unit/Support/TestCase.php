@@ -40,19 +40,11 @@ abstract class TestCase extends \PHPUnit\Framework\TestCase
         ]));
     }
 
-    /** A client over the stateful fake server. */
+    /** A client over the public fake (IntelligenceCloud\Testing\FakeApi), through the test wrapper. */
     protected function faked(FakeServer $server, array $opts = []): Client
     {
         $this->sleeps = [];
-        $stack = HandlerStack::create($server->handler());
-        return new Client(...($opts + [
-            'email' => 'admin@example.com',
-            'password' => 'pw',
-            'httpClient' => new GuzzleClient(['handler' => $stack]),
-            'sleeper' => function (float $s): void {
-                $this->sleeps[] = $s;
-            },
-        ]));
+        return $server->client(null, ...$opts);
     }
 
     protected static function json(int $status, mixed $body, array $headers = []): Response

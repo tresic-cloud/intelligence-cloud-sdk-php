@@ -405,10 +405,10 @@ final class AccountsTest extends AccountsTestCase
         self::assertSame($east->locationId, $again->locationId);
         $this->assertNoWritesSince($start);
         try {
-            $this->client->accounts->addTeam($customer, self::east(), null);
-            self::fail('expected InvalidRequestError');
-        } catch (InvalidRequestError) {
-            self::assertTrue(true);
+            $this->client->accounts->addTeam($customer, self::east(), null); // @phpstan-ignore-line
+            self::fail('expected a TypeError');
+        } catch (\TypeError) {
+            self::assertTrue(true); // the connector is not nullable in PHP: refused by the type, before any request
         }
         $west = new TeamSpec(name: 'Riverbend - West', street: '9 Lake St', city: 'Springfield', state: 'IL', country: 'US', zipcode: '62702', vertical: 'service-providers');
         $other = $this->client->accounts->addTeam($customer, $west, self::eastConn(), alerts: new AlertSettings(lowSentiment: new AlertSetting(sentimentBelow: -60)));

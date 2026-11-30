@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace IntelligenceCloud\Webhook;
 
-/** Least-recently-used set of ids, in this process only. */
+/** The last delivery keys, least recently used dropped first, in this process only. */
 final class InMemoryDedupStore implements DedupStore
 {
     /** @var array<string,true> */
-    private array $ids = [];
+    private array $keys = [];
 
     public function __construct(private readonly int $capacity = 10_000)
     {
@@ -17,17 +17,22 @@ final class InMemoryDedupStore implements DedupStore
         }
     }
 
-    public function add(string $id): bool
+    public function has(string $key): bool
     {
-        if (isset($this->ids[$id])) {
-            unset($this->ids[$id]);
-            $this->ids[$id] = true; // refresh recency
+        if (!isset($this->keys[$key])) {
             return false;
         }
-        $this->ids[$id] = true;
-        if (count($this->ids) > $this->capacity) {
-            unset($this->ids[array_key_first($this->ids)]);
-        }
+        unset($this->keys[$key]);
+        $this->keys[$key] = true; // refresh recency
         return true;
+    }
+
+    public function add(string $key): void
+    {
+        unset($this->keys[$key]);
+        $this->keys[$key] = true;
+        if (count($this->keys) > $this->capacity) {
+            unset($this->keys[array_key_first($this->keys)]);
+        }
     }
 }

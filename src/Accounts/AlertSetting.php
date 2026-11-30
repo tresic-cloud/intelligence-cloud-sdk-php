@@ -8,11 +8,11 @@ namespace IntelligenceCloud\Accounts;
 final class AlertSetting
 {
     /**
-     * @param list<string>|null $phrases
+     * @param iterable<string>|null $phrases a generator is read once
      * @param int|null $sentimentBelow a whole number from -100 to -1
      */
     public function __construct(
-        public readonly ?array $phrases = null,
+        public readonly ?iterable $phrases = null,
         public readonly ?int $sentimentBelow = null,
     ) {
     }

@@ -74,9 +74,9 @@ final class UsersAndConnectorsTest extends TestCase
 
     public function testUndecodableReplayReadsTheUserBack(): void
     {
-        $fail = fn () => new ConnectException('Error decoding body', new Request('POST', 'x'));
+        $fail = fn () => new ConnectException('Error decoding body', new Request('POST', 'x'), null, ['errno' => 61]); // an answer that could not be decoded
         $ic = $this->scripted([
-            self::login(), $fail(), $fail(), $fail(), $fail(),
+            self::login(), $fail(), // an unreadable answer is not retried: the user is looked up
             self::json(200, ['data' => [['type' => 'company_user', 'attributes' => ['id' => 'u1', 'email' => self::USER['email']]]], 'pagination' => ['has_more' => false]]),
             self::json(200, ['data' => ['type' => 'company_user', 'attributes' => ['id' => 'u1']]]),
         ]);
