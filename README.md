@@ -164,7 +164,7 @@ $team = $customer->teams[0];
 
 $admin->accounts->addBaseUser($customer, new PersonSpec('sam.ortiz@example.com', 'Sam', 'Ortiz'), $team, '2101');
 $admin->accounts->addBaseManager($customer, new PersonSpec('dana.cho@example.com', 'Dana', 'Cho'), [$team], line: '2001');
-$admin->accounts->activateAlerts($customer);   // once each team has a manager in its alert groups
+$admin->accounts->activateAlerts($customer);   // every team; a team with no manager is listed in the result
 ```
 
 - **Phrase lists come from you.** The SDK holds none; ask your Tresic contact for them. A customer
@@ -208,7 +208,7 @@ $admin->accounts->activateAlerts($customer);   // once each team has a manager i
   on in their own settings.
 - **Insights Hub "monitor all numbers" stays off.** The helpers never switch it on and switch it off
   where they find it on.
-- **Cost on a large customer.** Each helper reads the customer's layout once per call (three lists per team plus the locations), and the people of every team for the helpers that work on people. One `addBaseUser` on a 10-team customer is about 65 requests; the cost grows with the number of teams and people. Run a batch of helpers in one process, one after another.
+- **Cost on a large customer.** Each helper reads the customer's layout once per call (three lists per team plus the locations), and the people of every team for the helpers that work on people. One `addBaseUser` on a 10-team customer is 90 requests (see the request-count table); the cost grows with the number of teams and people. Run a batch of helpers in one process, one after another.
 - **One process at a time per customer.** Every list (lines, group membership, products) is read, merged and written back, so do not run helpers for the same customer from several processes at the same time: the later write would replace the earlier one.
 - **Invitations go last.** People are created without one; it is emailed once their products,
   groups and lines are in place (`invite: false` holds it back; `sendInvitations` sends it later).
