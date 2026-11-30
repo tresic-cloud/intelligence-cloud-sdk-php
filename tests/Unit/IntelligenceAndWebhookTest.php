@@ -149,13 +149,16 @@ final class IntelligenceAndWebhookTest extends TestCase
     {
         $d = new Deduplicator(null, 2);
         $e = Webhooks::parseAfterCallEvent(self::EVENT);
-        self::assertTrue($d->isNew($e));
-        self::assertTrue($d->isDuplicate($e));
-        self::assertTrue($d->isNew('b'));
-        self::assertTrue($d->isDuplicate('b'));   // touches 'b'
-        self::assertTrue($d->isNew('c'));         // evicts the least recently used: the call id
-        self::assertTrue($d->isDuplicate('b'));
-        self::assertTrue($d->isNew(self::CALL));
+        $b = ['alert_id' => 'b'];
+        $c = ['alert_id' => 'c'];
+        self::assertFalse($d->seen($e));
+        $d->remember($e);
+        self::assertTrue($d->seen($e));
+        $d->remember($b);
+        self::assertTrue($d->seen($b));           // touches b
+        $d->remember($c);                         // evicts the least recently used: the call
+        self::assertTrue($d->seen($b));
+        self::assertFalse($d->seen($e));
     }
 
     public function testOtherEventTypesAreUnknownEventsNotErrors(): void
@@ -198,9 +201,13 @@ final class IntelligenceAndWebhookTest extends TestCase
         $file = tempnam(sys_get_temp_dir(), 'ic-dedup-');
         $a = new PdoDedupStore(new \PDO('sqlite:' . $file), 'ic_after_call_queue');
         $a->createTable();
-        self::assertFalse((new Deduplicator($a))->isDuplicate(self::CALL));
+        $event = ['alert_id' => 'a1'];
+        $one = new Deduplicator($a);
+        self::assertFalse($one->seen($event));
+        $one->remember($event);
+        $one->remember($event);                   // remembering twice is not an error
         $b = new Deduplicator(new PdoDedupStore(new \PDO('sqlite:' . $file), 'ic_after_call_queue')); // another worker
-        self::assertTrue($b->isDuplicate(self::CALL));
+        self::assertTrue($b->seen($event));
         @unlink($file);
     }
 }

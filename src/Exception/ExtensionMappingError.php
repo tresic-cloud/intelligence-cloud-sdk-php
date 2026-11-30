@@ -12,8 +12,12 @@ namespace IntelligenceCloud\Exception;
  */
 class ExtensionMappingError extends IntelligenceCloudError
 {
+    /** The API error that refused the mapping (the same as `getPrevious()`). */
+    public readonly ApiError $cause;
+
     public function __construct(public readonly ?string $userId, ApiError $cause)
     {
+        $this->cause = $cause;
         parent::__construct(sprintf(
             'User %s: numbers not mapped (%s). Number mappings need an active connector and extensions no other location monitors.',
             $userId ?? '?',
@@ -21,6 +25,7 @@ class ExtensionMappingError extends IntelligenceCloudError
         ), 0, $cause);
     }
 
+    /** @deprecated Read the property `$cause`. */
     public function cause(): ApiError
     {
         /** @var ApiError */

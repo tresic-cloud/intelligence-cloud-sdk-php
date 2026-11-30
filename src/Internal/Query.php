@@ -114,10 +114,7 @@ final class Query
             }
             return strtolower($value);
         }
-        if (isset($def['enum']) && !in_array($value, $def['enum'], true)) {
-            throw new InvalidRequestError(sprintf('%s: "%s" must be one of: %s.', $op, $name, implode(', ', $def['enum'])));
-        }
-        if (isset($def['minLength']) && mb_strlen(trim($value)) < $def['minLength']) {
+        if (isset($def['minLength']) && Text::length(trim($value)) < $def['minLength']) {
             throw new InvalidRequestError(sprintf(
                 '%s: "%s" needs at least %d characters (shorter values are ignored by the API).',
                 $op,

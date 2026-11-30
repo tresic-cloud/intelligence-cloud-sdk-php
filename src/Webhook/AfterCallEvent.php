@@ -28,36 +28,66 @@ final class AfterCallEvent
         public readonly ?array $summary,
         public readonly array $location,
         public readonly array $raw,
+        /** @internal the RFC 8785 text of the projected event the delivery key is hashed from */
+        public readonly ?string $canonical = null,
     ) {
     }
 
+    /** @deprecated Read the property `$callType`. */
     public function callType(): ?string
     {
         return isset($this->call['call_type']) ? (string) $this->call['call_type'] : null;
     }
 
+    /** @deprecated Read the property `$callerNumber`. */
     public function callerNumber(): ?string
     {
         return isset($this->call['caller_number']) ? (string) $this->call['caller_number'] : null;
     }
 
+    /** @deprecated Read the property `$calleeNumber`. */
     public function calleeNumber(): ?string
     {
         return isset($this->call['callee_number']) ? (string) $this->call['callee_number'] : null;
     }
 
+    /** @deprecated Read the property `$durationSeconds`. */
     public function durationSeconds(): ?int
     {
         return isset($this->call['duration_seconds']) ? (int) $this->call['duration_seconds'] : null;
     }
 
+    /** @deprecated Read the property `$summaryText`. */
     public function summaryText(): ?string
     {
         return isset($this->summary['text']) ? (string) $this->summary['text'] : null;
     }
 
+    /** @deprecated Read the property `$sentiment`. */
     public function sentiment(): ?string
     {
         return isset($this->summary['sentiment']) ? (string) $this->summary['sentiment'] : null;
+    }
+
+    /**
+     * Read-only values as properties: `callType`, `callerNumber`, `calleeNumber`, `durationSeconds`,
+     * `summaryText` and `sentiment` (null when the event does not carry them).
+     */
+    public function __get(string $name): string|int|null
+    {
+        return match ($name) {
+            'callType' => $this->callType(),
+            'callerNumber' => $this->callerNumber(),
+            'calleeNumber' => $this->calleeNumber(),
+            'durationSeconds' => $this->durationSeconds(),
+            'summaryText' => $this->summaryText(),
+            'sentiment' => $this->sentiment(),
+            default => throw new \Error(sprintf('Undefined property: %s::$%s', self::class, $name)),
+        };
+    }
+
+    public function __isset(string $name): bool
+    {
+        return in_array($name, ['callType', 'callerNumber', 'calleeNumber', 'durationSeconds', 'summaryText', 'sentiment'], true) && $this->$name !== null;
     }
 }

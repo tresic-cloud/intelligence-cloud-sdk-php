@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace IntelligenceCloud\Intelligence;
 
 use IntelligenceCloud\Api\Mappings;
+use IntelligenceCloud\Internal\Text;
 use IntelligenceCloud\Client;
 use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Exception\FrontlineRequiredError;
+use IntelligenceCloud\Internal\Ids;
 use IntelligenceCloud\Internal\Query;
 use IntelligenceCloud\Internal\SpecTables;
 use IntelligenceCloud\Page;
@@ -101,6 +103,7 @@ final class Intelligence
     /** Call detail: summary, analysis, sentiment, tasks. @return array<string,mixed> */
     public function getCall(string $callId): array
     {
+        Ids::requirePath($callId, 'callId');
         $this->requireFrontline();
         $call = Client::unwrap($this->c->calls->getCall($callId)) ?? [];
         unset($call['vcon']); // the recording link comes only from getRecordingUrl()
@@ -110,6 +113,7 @@ final class Intelligence
     /** Transcript lines: time, speaker ("Speaker 1" …), name, text. @return list<array<string,mixed>> */
     public function getTranscript(string $callId): array
     {
+        Ids::requirePath($callId, 'callId');
         $this->requireFrontline();
         return (Client::unwrap($this->c->calls->getCallTranscript($callId)) ?? [])['transcript'] ?? [];
     }
@@ -120,6 +124,7 @@ final class Intelligence
      */
     public function getRecordingUrl(string $callId): ?RecordingLink
     {
+        Ids::requirePath($callId, 'callId');
         $this->requireFrontline();
         $rec = (Client::unwrap($this->c->calls->getCall($callId)) ?? [])['vcon'] ?? null;
         $url = is_array($rec) ? ($rec['recording_url'] ?? null) : null;
@@ -192,9 +197,12 @@ final class Intelligence
      */
     public function getAlert(string $alertId, bool $withCall = false): ?array
     {
-        $id = strtolower(trim($alertId));
+        if (Text::length($alertId) > 200) {
+            throw new InvalidRequestError('alertId: at most 200 characters');
+        }
+        $id = strtolower($alertId); // whitespace around it is refused by the UUID check
         if (!Query::isUuid($id)) {
-            throw new InvalidRequestError('getAlert needs an alert id (UUID).');
+            throw new InvalidRequestError('alertId: a UUID');
         }
         $this->requireFrontline();
         foreach ($this->c->alerts->listAlerts(['search' => $id, 'limit' => 10])->items as $a) {
@@ -306,9 +314,10 @@ final class Intelligence
         ?int $limit = null,
         ?string $cursor = null,
     ): Page {
+        Ids::requirePath($slug, 'slug');
         $this->requireFrontline();
         $f = self::compact(['date_from' => $dateFrom, 'date_to' => $dateTo, 'sentiment' => $sentiment, 'outcome' => $outcome,
-            'search' => self::searchTerm(null, $search), 'location_id' => $locationIds, 'company_id' => $companyId]);
+            'search' => self::searchTerm(null, $search, 'phone', 'search'), 'location_id' => $locationIds, 'company_id' => $companyId]);
         return $this->c->insights->listTopicCalls($slug, $f + self::paging($limit, $cursor));
     }
 
@@ -326,9 +335,10 @@ final class Intelligence
         array|string|null $locationIds = null,
         ?string $companyId = null,
     ): \Generator {
+        Ids::requirePath($slug, 'slug');
         $this->requireFrontline();
         $f = self::compact(['date_from' => $dateFrom, 'date_to' => $dateTo, 'sentiment' => $sentiment, 'outcome' => $outcome,
-            'search' => self::searchTerm(null, $search), 'location_id' => $locationIds, 'company_id' => $companyId]);
+            'search' => self::searchTerm(null, $search, 'phone', 'search'), 'location_id' => $locationIds, 'company_id' => $companyId]);
         return $this->c->insights->iterTopicCalls($slug, $f);
     }
 
@@ -346,7 +356,7 @@ final class Intelligence
      *
      * @return array<string,mixed>|null
      */
-    public function setAfterCallWebhook(string $locationId, string $url, bool $enabled = true): ?array
+    public function setAfterCallWebhook(string $locationId, #[\SensitiveParameter] string $url, bool $enabled = true): ?array
     {
         self::https($url);
         return Client::unwrap($this->c->webhooks->saveAfterCallWebhook($locationId, ['webhook_url' => $url, 'enabled' => $enabled]));
@@ -371,7 +381,7 @@ final class Intelligence
      *
      * @return array<string,mixed>|null
      */
-    public function setFirstAlertWebhook(string $locationId, ?string $url): ?array
+    public function setFirstAlertWebhook(string $locationId, #[\SensitiveParameter] ?string $url): ?array
     {
         if ($url !== null) {
             self::https($url);
@@ -385,7 +395,7 @@ final class Intelligence
     }
 
     /** Send a test to $url (default: the saved URL). */
-    public function testFirstAlertWebhook(string $locationId, ?string $url = null): WebhookTestResult
+    public function testFirstAlertWebhook(string $locationId, #[\SensitiveParameter] ?string $url = null): WebhookTestResult
     {
         $target = $url ?? $this->getFirstAlertWebhook($locationId);
         if ($target === null || $target === '') {
@@ -403,7 +413,7 @@ final class Intelligence
         ?bool $hasOpenTasks, ?bool $multiLeg, array|string|null $locationIds, ?string $companyId): array
     {
         if ($hasOpenTasks === false) {
-            throw new InvalidRequestError('has_open_tasks only filters for true. Leave it out otherwise.');
+            throw new InvalidRequestError('hasOpenTasks: only true filters; leave it out (null) otherwise');
         }
         return self::compact([
             'search' => self::searchTerm($phone, $text), 'date_from' => $dateFrom, 'date_to' => $dateTo, 'status' => $status,
@@ -419,8 +429,14 @@ final class Intelligence
         if (is_string($numbers)) {
             $numbers = [$numbers];
         }
+        foreach ((array) $numbers as $n) {
+            self::text($n, 'numbers');
+        }
+        if ($alertName !== null) {
+            $alertName = self::text($alertName, 'alertName');
+        }
         return self::compact([
-            'keyword' => $alertName, 'numbers' => $numbers, 'search' => self::searchTerm(null, $text), 'sentiment' => $sentiment,
+            'keyword' => $alertName, 'numbers' => $numbers, 'search' => self::searchTerm(null, $text, 'phone', 'text'), 'sentiment' => $sentiment,
             'date_from' => $dateFrom, 'date_to' => $dateTo, 'location_id' => $locationIds, 'topic' => $topic, 'company_id' => $companyId,
         ]);
     }
@@ -430,11 +446,11 @@ final class Intelligence
         ?string $search, array|string|null $locationIds, mixed $todayStart, ?string $companyId): array
     {
         if ($taskId !== null && $dueOn !== null) {
-            throw new InvalidRequestError('listTasks: task_id cannot be combined with due_on.');
+            throw new InvalidRequestError('taskId cannot be combined with dueOn');
         }
         return self::compact([
             'status' => $status, 'call_id' => $callId, 'task_id' => $taskId, 'due_on' => $dueOn, 'date_from' => $dateFrom,
-            'date_to' => $dateTo, 'search' => self::searchTerm(null, $search), 'location_id' => $locationIds,
+            'date_to' => $dateTo, 'search' => self::searchTerm(null, $search, 'phone', 'search'), 'location_id' => $locationIds,
             'today_start' => $todayStart, 'company_id' => $companyId,
         ]);
     }
@@ -452,19 +468,36 @@ final class Intelligence
         return $filters;
     }
 
+    /** A free-text or number argument: a real string of 1 to 200 characters once trimmed. */
+    private static function text(mixed $value, string $name): string
+    {
+        if (!is_string($value)) {
+            throw new InvalidRequestError($name . ': a string');
+        }
+        $v = trim($value);
+        if ($v === '' || Text::length($v) > 200) {
+            throw new InvalidRequestError($name . ': 1 to 200 characters');
+        }
+        return $v;
+    }
+
     /** @internal */
-    public static function searchTerm(?string $phone, ?string $text): ?string
+    public static function searchTerm(?string $phone, ?string $text, string $phoneName = 'phone', string $textName = 'text'): ?string
     {
         if ($phone !== null && $text !== null) {
-            throw new InvalidRequestError('Pass phone or text, not both: the API has one search field.');
+            throw new InvalidRequestError(sprintf('Pass %s or %s, not both: the API has one search field', $phoneName, $textName));
         }
         $term = $phone ?? $text;
         if ($term === null) {
             return null;
         }
+        $name = $phone !== null ? $phoneName : $textName;
         $term = trim($term);
-        if (mb_strlen($term) < 2) {
-            throw new InvalidRequestError('Search terms need at least 2 characters (shorter ones are ignored by the API).');
+        if (Text::length($term) < 2) {
+            throw new InvalidRequestError(sprintf('%s: at least 2 characters (shorter ones are ignored by the API)', $name));
+        }
+        if (Text::length($term) > 200) {
+            throw new InvalidRequestError(sprintf('%s: at most 200 characters', $name));
         }
         return $term;
     }
@@ -481,10 +514,10 @@ final class Intelligence
         return array_filter($a, static fn ($v) => $v !== null);
     }
 
-    private static function https(string $url): void
+    private static function https(#[\SensitiveParameter] string $url): void
     {
         if (stripos($url, 'https://') !== 0) {
-            throw new InvalidRequestError('Webhook URLs must use HTTPS.');
+            throw new InvalidRequestError('url: must start with https://');
         }
     }
 }

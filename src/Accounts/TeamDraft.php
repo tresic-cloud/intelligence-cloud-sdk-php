@@ -11,6 +11,8 @@ final class TeamDraft
     public array $groups = [];
     /** @var array<string,?string> rule key => id */
     public array $rules = [];
+    /** The helper call that last read this team's groups and rules (not read again in the same call). */
+    public ?object $readInCall = null;
     public ?string $connectorId = null;
     public ?string $connectorStatus = null;
     public ?string $connectorStateReason = null;

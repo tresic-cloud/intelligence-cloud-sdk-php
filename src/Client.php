@@ -36,10 +36,12 @@ use IntelligenceCloud\Exception\AuthError;
 use IntelligenceCloud\Exception\ConflictError;
 use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Exception\MfaRequiredError;
+use IntelligenceCloud\Exception\NetworkError;
 use IntelligenceCloud\Exception\NotFoundError;
 use IntelligenceCloud\Exception\PasswordExpiredError;
 use IntelligenceCloud\Exception\RateLimitError;
 use IntelligenceCloud\Exception\ValidationError;
+use IntelligenceCloud\Internal\Ids;
 use IntelligenceCloud\Internal\Projector;
 use IntelligenceCloud\Internal\Query;
 use IntelligenceCloud\Internal\SpecTables;
@@ -59,19 +61,23 @@ use Psr\Http\Message\ResponseInterface;
  * - Signs in on the first call and keeps the tokens in the token store (memory by default).
  * - Renews the access token before it expires and once after a 401. Refresh tokens are single
  *   use: the spent one is never sent again, and the new one is stored before it is used.
- * - Retries 429 (honouring Retry-After up to 60 seconds) and 5xx with backoff and jitter, up to 3
- *   times. 5xx is retried only for GET, PATCH, PUT, DELETE and user create (which is idempotent).
- *   A Retry-After over 60 seconds is not waited on: the error is thrown with `$retryAfter` set.
- * - A 429 on renewal retries the same refresh token (it was not used up); it never signs in instead.
+ * - One retry policy (README "Retries"): a network failure or 5xx on GET, PATCH, PUT, DELETE, user
+ *   create (idempotency key), sign-in and renewal is retried with backoff and jitter, up to
+ *   `maxRetries`; 429 waits Retry-After up to 60 seconds, a longer one throws RateLimitError at once.
+ * - One API request, with its sign-in or renewal, retries and waits, never runs past `deadline` (120 s).
+ * - A refresh token is sent again ONLY after a 429 or a failure where the request never left; any
+ *   other outcome means sign in again. A used refresh token ends every session of the login.
+ * - A failed transfer throws NetworkError with nothing of the HTTP library's exception attached.
  * - Never follows redirects, and refuses a base URL that is not https (localhost excepted).
  * - Drops every response field that is not in the published schema.
  * - Never calls logout on its own. logout() ends ALL of the user's sessions, web app included.
  */
 final class Client
 {
-    public const VERSION = '0.2.0';
+    public const VERSION = '0.3.0';
     public const DEFAULT_BASE_URL = 'https://app.intelligence.cloud/api/v1';
     public const DEFAULT_APP_URL = 'https://app.intelligence.cloud';
+    public const DEFAULT_DEADLINE = 120.0;
 
     /** Renew this many seconds before the access token expires. */
     private const RENEW_MARGIN = 60;
@@ -117,6 +123,11 @@ final class Client
     public readonly string $appUrl;
     /** Write requests attempted; account helpers use it to tell a clean stop from a partial one. */
     private int $writes = 0;
+    private readonly float $deadline;
+    private readonly \Closure $clock;
+    private ?float $deadlineAt = null;
+    /** @var array<string,mixed> */
+    private array $signedInUser = [];
 
     public function __construct(
         private readonly string $email,
@@ -139,7 +150,22 @@ final class Client
         bool $maskNumbers = true,
         /** The app address for page links in `$ic->conversations`: https only. A provider's own portal address goes here. */
         string $appUrl = self::DEFAULT_APP_URL,
+        /**
+         * Seconds one API request may take in all: its sign-in or renewal, every retry and every wait.
+         * When the time left cannot cover the next wait the request stops at once.
+         */
+        float $deadline = self::DEFAULT_DEADLINE,
+        /** Replaces the clock (seconds, monotonic) the deadline reads: for tests. */
+        ?callable $clock = null,
     ) {
+        if (!($deadline > 0)) {
+            throw new InvalidRequestError('deadline: a number of seconds above 0');
+        }
+        if (!($timeout > 0)) {
+            throw new InvalidRequestError('timeout: a number of seconds above 0');
+        }
+        $this->deadline = $deadline;
+        $this->clock = $clock !== null ? \Closure::fromCallable($clock) : static fn (): float => hrtime(true) / 1e9;
         $this->maskNumbers = $maskNumbers;
         $this->appUrl = self::checkAppUrl($appUrl);
         $this->baseUrl = rtrim($baseUrl, '/');
@@ -202,7 +228,7 @@ final class Client
         if ($op === null) {
             throw new InvalidRequestError(sprintf('Unknown operation "%s".', $operationId));
         }
-        $url = $this->baseUrl . $this->buildPath($op['path'], $path, $operationId);
+        $path = $this->buildPath($op['path'], $path, $operationId);
         $qs = Query::build($operationId, $op['query'], $query);
         if ($body !== null) {
             $this->checkBody($operationId, $op, $body);
@@ -211,19 +237,21 @@ final class Client
             $this->writes++;
         }
         $retrySafe = in_array($op['method'], ['GET', 'PUT', 'PATCH', 'DELETE'], true) || in_array($operationId, self::RETRY_SAFE_POST, true);
+        $options['fresh'] = !$retrySafe; // a write that must not be sent twice never rides a reused connection
         $options['redactErrors'] = in_array($operationId, self::REDACT_ERRORS, true);
         $options['requestedNumbers'] = $body !== null ? self::requestedNumbers($body) : [];
         $options['extensionConflict'] = in_array($operationId, self::EXTENSION_CONFLICT, true) || $options['requestedNumbers'] !== [];
-        [$status, $decoded] = $this->send(
-            $op['method'],
-            $url,
-            $qs,
-            $body,
-            $options['headers'] ?? [],
-            $retrySafe,
-            $operationId,
-            $options,
-        );
+        $headers = $options['headers'] ?? [];
+        // The body goes into the closure wrapped: a closure's captured variables show in a trace.
+        $secret = new \SensitiveParameterValue($body);
+        $res = $this->budget(function () use ($op, $path, $qs, $headers, $operationId, $retrySafe, $options, $secret) {
+            return $this->exchange($op['method'], $path, $qs, $secret->getValue(), $headers, $operationId, true, true, $retrySafe, false, $options);
+        });
+        $status = $res->getStatusCode();
+        $decoded = $this->decode($res);
+        if ($status >= 300) { // redirects are not followed and count as errors
+            throw $this->errorFor($status, $decoded, $res, $operationId, $options);
+        }
         if ($status === 204 || $decoded === null) {
             return null;
         }
@@ -337,12 +365,27 @@ final class Client
     }
 
     /**
+     * Sign in now and return the signed-in user. The client also signs in by itself on first use.
+     *
+     * @return array<string,mixed>
+     */
+    public function login(): array
+    {
+        return $this->budget(fn () => $this->tokenStore->withLock(function (): array {
+            $this->signIn();
+            return $this->signedInUser;
+        }));
+    }
+
+    /**
      * Renew under the store lock. If another process already renewed (the stored access token is
      * no longer $stale), use its tokens.
      */
     private function renew(#[\SensitiveParameter] ?string $stale): Tokens
     {
+        $stale = new \SensitiveParameterValue($stale); // a captured variable would show in a trace
         return $this->tokenStore->withLock(function () use ($stale): Tokens {
+            $stale = $stale->getValue();
             $cur = $this->tokenStore->get();
             if ($cur !== null && $cur->accessToken !== $stale && !$cur->expiresWithin(self::RENEW_MARGIN)) {
                 return $cur;
@@ -362,92 +405,74 @@ final class Client
                     return $fresh;
                 }
             }
-            return $this->login();
+            return $this->signIn();
         });
     }
 
     /**
-     * Renew with the refresh token. A 429 means the token was not used: wait and send the SAME
-     * token again (never sign in instead, which would turn renewal pressure into sign-ins).
+     * Renew with the refresh token. The token is sent again ONLY after a 429 (the server did not use
+     * it) or after a failure where the request provably never left this machine. A 5xx, a failure
+     * after the request left, or an unreadable answer may have used it: it is never resent, and the
+     * caller signs in instead (null). Sending a used refresh token ends every session of the login.
      */
     private function refreshWith(#[\SensitiveParameter] string $refreshToken): ?Tokens
     {
         $attempt = 0;
         while (true) {
             try {
-                $res = $this->http->request('POST', $this->baseUrl . '/auth/refresh', [
-                    'headers' => $this->baseHeaders(),
-                    'json' => ['refresh_token' => $refreshToken],
-                    'http_errors' => false,
-                    'allow_redirects' => false,
-                    'timeout' => $this->timeout,
-                ]);
-            } catch (GuzzleException) {
+                $res = $this->exchange('POST', '/auth/refresh', [], ['refresh_token' => $refreshToken], [], 'refresh', false, false, true, true, ['fresh' => true], false);
+            } catch (NetworkError) {
                 return null;
             }
             if ($res->getStatusCode() !== 429) {
                 break;
             }
-            $ra = $this->retryAfter($res);
-            if ($attempt >= $this->maxRetries || ($ra !== null && $ra > self::MAX_RETRY_AFTER)) {
-                throw new RateLimitError(429, 'rate_limited', 'Renewal was rate limited.', $ra, null, 'refresh', true);
+            $wait = $this->backoff($attempt, $res->getHeaderLine('Retry-After'));
+            if ($attempt >= $this->maxRetries || $wait === null || !$this->wait($wait)) {
+                throw new RateLimitError(429, 'rate_limited', 'Renewal was rate limited.', self::retryAfterSeconds($res), null, 'refresh', true);
             }
             $attempt++;
-            ($this->sleeper)($this->backoff($attempt, $ra));
         }
         if ($res->getStatusCode() !== 200) {
-            return null; // spent, expired or revoked: sign in again
+            return null; // spent, expired, revoked or refused: sign in again
         }
         $body = $this->decode($res);
         return is_array($body) && isset($body['access_token']) ? $this->saveTokens($body) : null;
     }
 
-    private function login(): Tokens
+    private function signIn(): Tokens
     {
+        $body = ['email' => $this->email, 'password' => $this->password];
         $waited = false;
-        $attempt = 0;
         while (true) {
-            try {
-                $res = $this->http->request('POST', $this->baseUrl . '/auth/login', [
-                    'headers' => $this->baseHeaders(),
-                    'json' => ['email' => $this->email, 'password' => $this->password],
-                    'http_errors' => false,
-                    'allow_redirects' => false,
-                    'timeout' => $this->timeout,
-                ]);
-            } catch (GuzzleException $e) {
-                if ($attempt++ < $this->maxRetries) {
-                    ($this->sleeper)($this->backoff($attempt, null));
-                    continue;
-                }
-                throw new ApiError(0, 'network_error', 'Could not reach the API.', null, 'login', self::transportCause($e), true);
-            }
-            $status = $res->getStatusCode();
-            if ($status === 429 && !$waited && $this->loginRateLimitWait > 0) {
-                // Sign-in is limited to 5 per minute: wait (a minute by default), once.
-                $ra = $this->retryAfter($res);
-                if ($ra === null || $ra <= self::MAX_RETRY_AFTER) {
+            $res = $this->exchange('POST', '/auth/login', [], $body, [], 'login', false, false, true, true, ['fresh' => true], true);
+            if ($res->getStatusCode() === 429 && !$waited && $this->loginRateLimitWait > 0) {
+                // Wait once, but only when Retry-After fits the configured wait: a longer one fails at
+                // once with RateLimitError::$retryAfter instead of blocking first.
+                $ra = self::retryAfterSeconds($res);
+                if ($ra === null || $ra <= $this->loginRateLimitWait) {
                     $waited = true;
-                    ($this->sleeper)(max($this->loginRateLimitWait, (float) ($ra ?? 0)));
+                    if (!$this->wait($ra ?? $this->loginRateLimitWait)) {
+                        break; // the deadline cannot cover the wait: RateLimitError below
+                    }
                     continue;
                 }
             }
-            if ($status >= 500 && $attempt++ < $this->maxRetries) {
-                ($this->sleeper)($this->backoff($attempt, $this->retryAfter($res)));
-                continue;
-            }
-            $body = $this->decode($res);
-            if ($status === 200 && is_array($body) && ($body['status'] ?? null) === 'mfa_required') {
-                throw new MfaRequiredError();
-            }
-            if ($status === 200 && is_array($body) && !empty($body['password_expired'])) {
-                throw new PasswordExpiredError();
-            }
-            if ($status === 200 && is_array($body) && isset($body['access_token'])) {
-                return $this->saveTokens($body);
-            }
-            throw $this->errorFor($status, $body, $res, 'login', []);
+            break;
         }
+        $status = $res->getStatusCode();
+        $decoded = $this->decode($res);
+        if ($status === 200 && is_array($decoded) && ($decoded['status'] ?? null) === 'mfa_required') {
+            throw new MfaRequiredError();
+        }
+        if ($status === 200 && is_array($decoded) && !empty($decoded['password_expired'])) {
+            throw new PasswordExpiredError();
+        }
+        if ($status === 200 && is_array($decoded) && isset($decoded['access_token'])) {
+            $this->signedInUser = is_array($decoded['user'] ?? null) ? $decoded['user'] : [];
+            return $this->saveTokens($decoded);
+        }
+        throw $this->errorFor($status, $decoded, $res, 'login', []);
     }
 
     /** @param array<string,mixed> $body */
@@ -464,93 +489,189 @@ final class Client
         return $tokens;
     }
 
+    // ------------------------------------------------------------------ the deadline
+
+    /** Run $fn with the deadline of one API request, unless one is already running (sign-in inside a request). */
+    private function budget(\Closure $fn): mixed
+    {
+        if ($this->deadlineAt !== null) {
+            return $fn();
+        }
+        $this->deadlineAt = ($this->clock)() + $this->deadline;
+        try {
+            return $fn();
+        } finally {
+            $this->deadlineAt = null;
+        }
+    }
+
+    private function remaining(): float
+    {
+        return $this->deadlineAt === null ? INF : $this->deadlineAt - ($this->clock)();
+    }
+
+    /** Sleep $seconds if the deadline leaves room; otherwise return false without sleeping. */
+    private function wait(float $seconds): bool
+    {
+        if ($seconds > $this->remaining()) {
+            return false;
+        }
+        ($this->sleeper)($seconds);
+        return true;
+    }
+
     // ------------------------------------------------------------------ transport
 
     /**
+     * Send with the retry policy (README "Retries"): a network failure or 5xx is retried up to
+     * maxRetries with backoff when $idempotent (reads, updates, deletes, user create with its
+     * idempotency key, sign-in, token renewal); renewal retries a network failure only when the
+     * request never left ($onlyUnsent) and never a 5xx, so a refresh token is never sent twice. A 429
+     * honours Retry-After up to MAX_RETRY_AFTER when $retry429; a longer one is returned at once.
+     * Returns the final response; the caller turns a status into an error.
+     *
      * @param array<string,string> $query
      * @param array<string,string> $headers
      * @param array<string,mixed> $options
-     * @return array{0:int, 1:mixed}
      */
-    private function send(
+    private function exchange(
         string $method,
-        string $url,
+        string $path,
         array $query,
         #[\SensitiveParameter] ?array $body,
         array $headers,
-        bool $retrySafe,
         string $operationId,
-        array $options,
-    ): array {
+        bool $auth,
+        bool $retry429,
+        bool $idempotent,
+        bool $onlyUnsent,
+        array $options = [],
+        bool $retry5xx = true,
+    ): ResponseInterface {
         $attempt = 0;
         $renewed = false;
         while (true) {
-            $token = $this->accessToken();
-            $h = $this->baseHeaders() + $headers + ['Authorization' => 'Bearer ' . $token];
-            if ($attempt > 0 && isset($options['retryHeaders'])) {
-                $h = $options['retryHeaders'] + $h;
-            }
-            $req = ['headers' => $h, 'http_errors' => false, 'allow_redirects' => false, 'timeout' => $this->timeout];
-            if ($query !== []) {
-                $req['query'] = http_build_query($query, '', '&', PHP_QUERY_RFC3986);
-            }
-            if ($body !== null) {
-                // A stream, not a string: a failed request keeps its options in the exception trace, and a
-                // string body there would show connection keys and other secrets.
-                try {
-                    $json = json_encode($body === [] && ($options['emptyObject'] ?? false) ? new \stdClass() : $body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
-                } catch (\JsonException) {
-                    // No previous, no value: the body can hold a connection key.
-                    throw new InvalidRequestError(sprintf('%s: the request body cannot be encoded as JSON (invalid UTF-8 in a value?).', $operationId));
-                }
-                $req['body'] = Utils::streamFor($json);
-                $req['headers']['Content-Type'] = 'application/json';
-            }
+            $token = $auth ? $this->accessToken() : null;
+            $options['attempt'] = $attempt;
             try {
-                $res = $this->http->request($method, $url, $req);
-            } catch (GuzzleException $e) {
-                if ($retrySafe && $attempt < $this->maxRetries) {
+                $res = $this->transfer($method, $path, $query, $body, $headers, $operationId, $token, $options);
+            } catch (NetworkError $e) {
+                if ($e->kind !== 'decoding' && $idempotent && $attempt < $this->maxRetries && !($onlyUnsent && $e->requestSent)) {
+                    if (!$this->wait($this->backoff($attempt, null) ?? 0.0)) {
+                        throw new NetworkError('timeout', 'deadline reached', $e->requestSent, $operationId);
+                    }
                     $attempt++;
-                    ($this->sleeper)($this->backoff($attempt, null));
                     continue;
                 }
-                throw new ApiError(0, 'network_error', 'Could not complete the request.', null, $operationId, self::transportCause($e), true);
+                throw $e;
             }
             $status = $res->getStatusCode();
-            if ($status === 401 && !$renewed) {
+            if ($auth && $status === 401 && !$renewed) {
                 $renewed = true;
                 $this->renew($token);
                 continue;
             }
-            $ra = $this->retryAfter($res);
-            $waitable = $ra === null || $ra <= self::MAX_RETRY_AFTER;
-            if ($status === 429 && $waitable && $attempt < $this->maxRetries) {
+            $retryable = ($status === 429 && $retry429) || ($status >= 500 && $idempotent && $retry5xx);
+            if ($retryable && $attempt < $this->maxRetries) {
+                $wait = $this->backoff($attempt, $res->getHeaderLine('Retry-After'));
+                if ($wait === null || !$this->wait($wait)) {
+                    return $res; // Retry-After above the limit, or past the deadline: fail now, never wait first
+                }
                 $attempt++;
-                ($this->sleeper)($this->backoff($attempt, $ra));
                 continue;
             }
-            if ($status >= 500 && $retrySafe && $waitable && $attempt < $this->maxRetries) {
-                $attempt++;
-                ($this->sleeper)($this->backoff($attempt, $this->retryAfter($res)));
-                continue;
-            }
-            $decoded = $this->decode($res);
-            if ($status >= 300) { // redirects are not followed and count as errors
-                throw $this->errorFor($status, $decoded, $res, $operationId, $options);
-            }
-            return [$status, $decoded];
+            return $res;
         }
     }
 
     /**
-     * What an exception chain may carry from a failed transfer: the Guzzle class and its text with any
-     * query string removed. The Guzzle exception itself holds the request, and with it the body (connection
-     * keys, the password) and the Authorization header: it is never chained.
+     * One attempt. Throws NetworkError (nothing chained: the HTTP library's exception holds the
+     * request, and with it the body and the Authorization header).
+     *
+     * @param array<string,string> $query
+     * @param array<string,string> $headers
+     * @param array<string,mixed> $options
      */
-    private static function transportCause(\Throwable $e): \RuntimeException
+    private function transfer(
+        string $method,
+        string $path,
+        array $query,
+        #[\SensitiveParameter] ?array $body,
+        array $headers,
+        string $operationId,
+        #[\SensitiveParameter] ?string $token,
+        array $options,
+    ): ResponseInterface {
+        $remaining = $this->remaining();
+        if ($remaining < 0.005) {
+            // Guzzle turns a timeout under a millisecond into 0 (no timeout): stop here instead of sending
+            throw new NetworkError('timeout', 'deadline reached', false, $operationId);
+        }
+        $seconds = max(0.001, min($this->timeout, $remaining));
+        $h = $this->baseHeaders() + $headers;
+        if ($token !== null) {
+            $h['Authorization'] = 'Bearer ' . $token;
+        }
+        $req = ['headers' => $h, 'http_errors' => false, 'allow_redirects' => false, 'timeout' => $seconds, 'connect_timeout' => max(0.001, $seconds * 0.2)];
+        if ($query !== []) {
+            $req['query'] = http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+        }
+        if ($body !== null) {
+            try {
+                $json = json_encode($body === [] && ($options['emptyObject'] ?? false) ? new \stdClass() : $body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+            } catch (\JsonException) {
+                // No previous, no value: the body can hold a connection key.
+                throw new InvalidRequestError(sprintf('%s: the request body cannot be encoded as JSON (invalid UTF-8 in a value?).', $operationId));
+            }
+            // A stream, not a string: a failed request keeps its options in the exception trace.
+            $req['body'] = Utils::streamFor($json);
+            $req['headers']['Content-Type'] = 'application/json';
+        }
+        if (isset($options['retryHeaders']) && ($options['attempt'] ?? 0) > 0) {
+            $req['headers'] = $options['retryHeaders'] + $req['headers'];
+        }
+        if ($options['fresh'] ?? false) {
+            // libcurl silently resends a request on a new connection when a reused one is reset before
+            // the answer: for a request that must not be sent twice, every request opens its own.
+            $req['curl'] = [CURLOPT_FRESH_CONNECT => true, CURLOPT_FORBID_REUSE => true];
+        }
+        $failure = null;
+        try {
+            return $this->http->request($method, $this->baseUrl . $path, $req);
+        } catch (GuzzleException $e) {
+            $failure = self::classify($e);
+        }
+        // Thrown outside the catch block: nothing of the Guzzle exception is kept as a previous error.
+        throw new NetworkError($failure[0], $failure[1], $failure[2], $operationId);
+    }
+
+    /**
+     * What a failed transfer was, from the cURL error number and the transfer figures the handler
+     * reports in the handler context. Returns [kind, detail, requestSent].
+     *
+     * A failure counts as "never left" (requestSent false; the server cannot have acted) ONLY when
+     * both `request_size` and `pretransfer_time` are 0 (no request bytes were prepared or written) AND
+     * the error is one that happens before a request: 6 (could not resolve, 5 for a proxy), 7 (could
+     * not connect), 35, 51, 58, 60 (TLS), or 28 (a timeout, before the connection was made). On a
+     * connection that was already open (keep-alive) `connect_time` is 0 even though the request was
+     * written, so it is not used; a reused connection that times out shows a request size and a pretransfer
+     * time. When the context lacks those two figures (another handler, a test double) the failure may
+     * have left. When unsure the answer is "may have left".
+     *
+     * @return array{0:string,1:string,2:bool}
+     */
+    private static function classify(\Throwable $e): array
     {
-        $text = (string) preg_replace('/\?\S*/', '', $e->getMessage());
-        return new \RuntimeException(sprintf('%s: %s', $e::class, $text));
+        $ctx = method_exists($e, 'getHandlerContext') ? $e->getHandlerContext() : [];
+        $errno = isset($ctx['errno']) && is_int($ctx['errno']) ? $ctx['errno'] : null;
+        $name = (new \ReflectionClass($e))->getShortName();
+        $detail = $errno !== null ? sprintf('%s, cURL error %d', $name, $errno) : $name;
+        $nothingWritten = isset($ctx['request_size'], $ctx['pretransfer_time'])
+            && is_numeric($ctx['request_size']) && is_numeric($ctx['pretransfer_time'])
+            && (int) $ctx['request_size'] === 0 && (float) $ctx['pretransfer_time'] === 0.0;
+        $unsent = $nothingWritten && in_array($errno, [5, 6, 7, 28, 35, 51, 58, 60], true);
+        $kind = $errno === 28 ? 'timeout' : (in_array($errno, [23, 61], true) ? 'decoding' : 'transport');
+        return [$kind, $detail, !$unsent];
     }
 
     /** @return array<string,string> */
@@ -572,24 +693,25 @@ final class Client
         }
     }
 
-    private function retryAfter(ResponseInterface $res): ?int
+    /** Retry-After in seconds, or null when absent or not a number of seconds. */
+    private static function retryAfterSeconds(ResponseInterface $res): ?float
     {
         $v = $res->getHeaderLine('Retry-After');
-        if ($v === '') {
-            return null;
-        }
-        if (ctype_digit($v)) {
-            return (int) $v;
-        }
-        $t = strtotime($v);
-        return $t === false ? null : max(0, $t - time());
+        return preg_match('/\A[0-9]{1,9}(\.[0-9]+)?\z/', $v) === 1 ? (float) $v : null;
     }
 
-    private function backoff(int $attempt, ?int $retryAfter): float
+    /**
+     * Seconds to wait before the next try, or null when Retry-After asks for more than
+     * MAX_RETRY_AFTER seconds. $attempt counts from 0: about 0.5, 1 and 2 seconds plus up to half again.
+     */
+    private function backoff(int $attempt, ?string $retryAfter): ?float
     {
-        $base = min(8.0, 0.5 * (2 ** ($attempt - 1)));
-        $jittered = $base / 2 + (mt_rand() / mt_getrandmax()) * ($base / 2);
-        return max($jittered, (float) ($retryAfter ?? 0));
+        if ($retryAfter !== null && preg_match('/\A[0-9]{1,9}(\.[0-9]+)?\z/', $retryAfter) === 1) {
+            $wait = (float) $retryAfter;
+            return $wait > self::MAX_RETRY_AFTER ? null : $wait;
+        }
+        $base = min(8.0, 0.5 * (2 ** $attempt));
+        return $base + (mt_rand() / mt_getrandmax()) * ($base / 2);
     }
 
     /** @param array<string,mixed> $options */
@@ -628,7 +750,7 @@ final class Client
             $status === 404 => new NotFoundError($status, $code, $message, $requestId, $operationId, null, $sdk),
             $status === 409 => new ConflictError($status, $code, $message, $requestId, $operationId, [], null, $sdk),
             $status === 400, $status === 422 => new ValidationError($status, $code, $message, $requestId, $operationId, null, $sdk),
-            $status === 429 => new RateLimitError($status, $code, $message, $this->retryAfter($res), $requestId, $operationId, $sdk),
+            $status === 429 => new RateLimitError($status, $code, $message, self::retryAfterSeconds($res), $requestId, $operationId, $sdk),
             default => new ApiError($status, $code, $message, $requestId, $operationId, null, $sdk),
         };
     }
@@ -729,7 +851,7 @@ final class Client
             if (!is_string($v) || $v === '') {
                 throw new InvalidRequestError(sprintf('%s needs %s.', $operationId, $m[1]));
             }
-            return rawurlencode($v);
+            return rawurlencode(Ids::requirePath($v, $operationId . ' ' . $m[1]));
         }, $template);
     }
 

@@ -2,7 +2,7 @@
 /**
  * Read conversation data with frontline credentials.
  *
- *   IC_DATA_EMAIL=… IC_DATA_PASSWORD=… php examples/search_calls.php +15555550142
+ *   IC_USER_EMAIL=… IC_USER_PASSWORD=… php examples/search_calls.php +15555550142
  */
 
 declare(strict_types=1);
@@ -11,7 +11,7 @@ require __DIR__ . '/../vendor/autoload.php';
 
 use IntelligenceCloud\Client;
 
-$ic = new Client(email: getenv('IC_DATA_EMAIL'), password: getenv('IC_DATA_PASSWORD'), userAgent: 'riverbend-bi-sync/1.0');
+$ic = new Client(email: getenv('IC_USER_EMAIL'), password: getenv('IC_USER_PASSWORD'), userAgent: 'riverbend-bi-sync/1.0');
 $intel = $ic->intelligence;
 $intel->requireFrontline(); // admin logins get empty lists: fail fast
 

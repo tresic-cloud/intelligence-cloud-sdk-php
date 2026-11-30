@@ -111,11 +111,10 @@ final class TransportSecretsTest extends TestCase
             self::fail('expected an error');
         } catch (\Throwable $e) {
             $this->assertClean($e, 'connector create');
-            for ($x = $e->getPrevious(); $x !== null; $x = $x->getPrevious()) {
-                self::assertNotInstanceOf(\GuzzleHttp\Exception\GuzzleException::class, $x);
-            }
+            self::assertNull($e->getPrevious(), 'nothing of the Guzzle exception is chained');
+            self::assertInstanceOf(\IntelligenceCloud\Exception\NetworkError::class, $e);
             self::assertSame(0, $e->status);
-            self::assertStringContainsString('ConnectException', (string) $e->getPrevious()?->getMessage());
+            self::assertStringContainsString('ConnectException', $e->getMessage());
         }
         // the generated-style entry points keep the body out of their own frames too
         foreach ([fn () => $c->connectors->createConnector(self::LOC, ['config' => $cs->config()], false), fn () => $c->connectors->updateConnector(self::LOC, self::LOC, ['config' => $cs->config()]),

@@ -428,10 +428,28 @@ final class ReviewFixesTest extends AccountsTestCase
         self::assertNotNull($r->teams[0]->rules->lowSentiment);
         self::assertNotNull($r->management->groups->weeklyReports);
         self::assertSame('connecting', $r->teams[0]->connectorStatus);
-        $api->connectorOutcome = 'active';
-        $done = $c->accounts->createCustomer(self::spec(['connector' => $slow, 'companyId' => $r->companyId]));
+        $api->connectorOutcome = 'active'; // applies to new connection attempts, not to the waiting ones
+        $normal = ConnectorSpec::netsapiens(self::conn()->config()['api_url'], self::conn()->config()['domain'], 'test-key-123', timeout: 60);
+        $done = $c->accounts->createCustomer(self::spec(['connector' => $normal, 'companyId' => $r->companyId]));
         self::assertSame('active', $done->teams[0]->connectorStatus);
         self::assertSame('active', $done->management->connectorStatus);
+        self::assertSame(2, $api->count('POST', '/locations/[^/]+/connectors/[^/]+/reactivate')); // each waiting one restarted once
+    }
+
+    public function testConnectorOutcomeAppliesToNewConnectorsAndSettleConnectorSettlesOne(): void
+    {
+        $api = new FakeServer(connectorOutcome: 'stuck');
+        $c = $this->faked($api);
+        $this->accountError(fn () => $c->accounts->createCustomer(self::spec(['connector' => ConnectorSpec::netsapiens(
+            self::conn()->config()['api_url'], self::conn()->config()['domain'], 'test-key-123', timeout: 30)])));
+        $api->connectorOutcome = 'active';
+        $waiting = array_values($api->connectors);
+        foreach ($waiting as $w) {
+            self::assertSame('connecting', $w['status']); // not flipped by the knob
+        }
+        self::assertSame(1, $api->api()->settleConnector($waiting[0]['id']));
+        self::assertSame(1, $api->api()->settleConnector($waiting[1]['location_id'], 'error'));
+        self::assertSame(['active', 'error'], array_map(static fn ($x) => $x['status'], array_values($api->connectors)));
     }
 
     public function testAddTeamAndSetConnectorStopOnAConnectorError(): void

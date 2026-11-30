@@ -40,19 +40,40 @@ abstract class TestCase extends \PHPUnit\Framework\TestCase
         ]));
     }
 
-    /** A client over the stateful fake server. */
-    protected function faked(FakeServer $server, array $opts = []): Client
+    /**
+     * A client over a handler function: `$h(RequestInterface $request, int $n, array $options)` returns a Response
+     * (or throws / returns a Throwable to fail the transfer). `$this->sleeps` collects the waits.
+     *
+     * @param \Closure(RequestInterface,int,array<string,mixed>):(Response|\Throwable) $h
+     * @param array<string,mixed> $opts
+     */
+    protected function handled(\Closure $h, array $opts = [], ?TokenStore $store = null): Client
     {
+        $this->history = [];
         $this->sleeps = [];
-        $stack = HandlerStack::create($server->handler());
+        $n = 0;
+        $handler = static function (RequestInterface $r, array $o) use ($h, &$n) {
+            $out = $h($r, $n++, $o);
+            return $out instanceof \Throwable ? \GuzzleHttp\Promise\Create::rejectionFor($out) : \GuzzleHttp\Promise\Create::promiseFor($out);
+        };
+        $stack = HandlerStack::create($handler);
+        $stack->push(Middleware::history($this->history));
         return new Client(...($opts + [
-            'email' => 'admin@example.com',
+            'email' => 'integration@example.com',
             'password' => 'pw',
+            'tokenStore' => $store,
             'httpClient' => new GuzzleClient(['handler' => $stack]),
             'sleeper' => function (float $s): void {
                 $this->sleeps[] = $s;
             },
         ]));
+    }
+
+    /** A client over the public fake (IntelligenceCloud\Testing\FakeApi), through the test wrapper. */
+    protected function faked(FakeServer $server, array $opts = []): Client
+    {
+        $this->sleeps = [];
+        return $server->client(null, ...$opts);
     }
 
     protected static function json(int $status, mixed $body, array $headers = []): Response

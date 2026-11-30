@@ -76,6 +76,6 @@ try {
     echo 'invitations sent: ' . count($admin->accounts->sendInvitations($customer)) . "\n";
 } catch (AccountError $e) {
     // Log the step and the error, not the content. Run the script again to continue.
-    fwrite(STDERR, "stopped at {$e->step}: {$e->cause()->getMessage()}\n");
+    fwrite(STDERR, "stopped at {$e->step}: {$e->cause->getMessage()}\n");
     exit(1);
 }

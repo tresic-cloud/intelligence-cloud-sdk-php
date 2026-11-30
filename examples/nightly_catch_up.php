@@ -4,7 +4,7 @@
  * 48 hours (calls are processed after they end) and handle any id you have not seen. It sees
  * only calls on the lines mapped to this integration user: map every line the location captures.
  *
- *   IC_DATA_EMAIL=… IC_DATA_PASSWORD=… php examples/nightly_catch_up.php
+ *   IC_USER_EMAIL=… IC_USER_PASSWORD=… php examples/nightly_catch_up.php
  */
 
 declare(strict_types=1);
@@ -13,7 +13,7 @@ require __DIR__ . '/../vendor/autoload.php';
 
 use IntelligenceCloud\Client;
 
-$ic = new Client(email: getenv('IC_DATA_EMAIL'), password: getenv('IC_DATA_PASSWORD'));
+$ic = new Client(email: getenv('IC_USER_EMAIL'), password: getenv('IC_USER_PASSWORD'));
 
 $to = new DateTimeImmutable('now', new DateTimeZone('UTC'));
 $from = $to->modify('-48 hours');

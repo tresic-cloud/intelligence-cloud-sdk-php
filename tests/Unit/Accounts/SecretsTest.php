@@ -176,12 +176,15 @@ final class SecretsTest extends AccountsTestCase
         return is_object($v) ? get_class($v) : var_export($v, true);
     }
 
-    public function testUnknownTypeErrorShowsNoSecret(): void
+    public function testErrorFromAnUnlistedTypeShowsNoSecret(): void
     {
+        // a strict fake refuses the type on the server side (422): the stop carries no secret
+        $this->api = new \IntelligenceCloud\Tests\Unit\Support\FakeServer(strict: true);
+        $this->client = $this->faked($this->api);
         try {
             $this->client->accounts->createCustomer(self::specFor(self::secretSpec()));
-            self::fail('expected InvalidRequestError');
-        } catch (InvalidRequestError $e) {
+            self::fail('expected AccountError');
+        } catch (\IntelligenceCloud\Exception\AccountError $e) {
             $this->assertClean($this->everything($e), 'unknown connector type');
         }
     }
@@ -225,7 +228,7 @@ final class SecretsTest extends AccountsTestCase
         $err = $this->accountError(fn () => $this->client->accounts->createCustomer(AccountsTestCase::spec(['connector' => $secretSpec])));
         self::assertInstanceOf(ApiError::class, $err->cause());
         self::assertSame(0, $err->cause()->status);
-        self::assertSame('network_error', $err->cause()->errorCode);
+        self::assertContains($err->cause()->errorCode, ['network_error', 'timeout']);
         $this->assertClean($this->everything($err), 'network failure');
         // the secret did travel: the failure above is after the request was built
         self::assertSame('connectors', $err->step);

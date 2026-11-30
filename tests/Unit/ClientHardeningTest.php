@@ -59,7 +59,7 @@ final class ClientHardeningTest extends TestCase
             $ic->products->listProducts();
             self::fail('expected RateLimitError');
         } catch (RateLimitError $e) {
-            self::assertSame(3600, $e->retryAfter);
+            self::assertSame(3600.0, $e->retryAfter);
         }
         self::assertSame([], $this->sleeps);
     }

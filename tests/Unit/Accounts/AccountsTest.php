@@ -309,16 +309,13 @@ final class AccountsTest extends AccountsTestCase
         }
     }
 
-    public function testUnknownConnectorTypeIsRefusedBeforeAnyWrite(): void
+    public function testAnUnlistedConnectorTypeStillReachesTheRequest(): void
     {
+        // the platform decides which types exist: the SDK sends type plus settings and checks no list
         $bad = new ConnectorSpec('nosuchpbx', ['api_key' => 'K-SECRET']);
-        try {
-            $this->client->accounts->createCustomer(self::spec(['connector' => $bad]));
-            self::fail('expected InvalidRequestError');
-        } catch (InvalidRequestError $e) {
-            self::assertStringNotContainsString('K-SECRET', $e->getMessage() . $e->getTraceAsString());
-            self::assertSame([], $this->api->writes());
-        }
+        $this->client->accounts->createCustomer(self::spec(['connector' => $bad]));
+        self::assertSame(['nosuchpbx'], array_values(array_unique(array_column($this->api->connectors, 'type'))));
+        self::assertSame(0, $this->api->count('GET', '/connector-types'));
     }
 
     private function createStopsAtConnectors(Client $c, \IntelligenceCloud\Accounts\CustomerSpec $s): AccountError
@@ -405,10 +402,10 @@ final class AccountsTest extends AccountsTestCase
         self::assertSame($east->locationId, $again->locationId);
         $this->assertNoWritesSince($start);
         try {
-            $this->client->accounts->addTeam($customer, self::east(), null);
-            self::fail('expected InvalidRequestError');
-        } catch (InvalidRequestError) {
-            self::assertTrue(true);
+            $this->client->accounts->addTeam($customer, self::east(), null); // @phpstan-ignore-line
+            self::fail('expected a TypeError');
+        } catch (\TypeError) {
+            self::assertTrue(true); // the connector is not nullable in PHP: refused by the type, before any request
         }
         $west = new TeamSpec(name: 'Riverbend - West', street: '9 Lake St', city: 'Springfield', state: 'IL', country: 'US', zipcode: '62702', vertical: 'service-providers');
         $other = $this->client->accounts->addTeam($customer, $west, self::eastConn(), alerts: new AlertSettings(lowSentiment: new AlertSetting(sentimentBelow: -60)));
@@ -422,10 +419,8 @@ final class AccountsTest extends AccountsTestCase
         $this->client->accounts->addTeam($customer, self::east(), self::eastConn());
         $got = $this->client->accounts->getCustomer($customer->companyId);
         self::assertEquals($customer->management, $got->management);
-        self::assertSame(
-            array_map(fn ($t) => $t->locationId, $customer->teams),
-            array_slice(array_map(fn ($t) => $t->locationId, $got->teams), 0, 1),
-        );
+        // the Customer from createCustomer read through to the live state: it has the team addTeam added
+        self::assertSame(array_map(fn ($t) => $t->locationId, $got->teams), array_map(fn ($t) => $t->locationId, $customer->teams));
         self::assertCount(2, $got->teams);
         self::assertEquals($customer->teams[0]->groups, $got->teams[0]->groups);
         self::assertEquals($customer->teams[0]->rules, $got->teams[0]->rules);

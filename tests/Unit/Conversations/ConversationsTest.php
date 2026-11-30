@@ -259,9 +259,12 @@ final class ConversationsTest extends TestCase
         $flat = ['alert_id' => strtoupper(self::ALERT), 'rule_name' => 'Customer Threat', 'location_id' => self::LOC, 'call_id' => self::CALL,
             'timestamp' => '2026-11-02T16:46:12Z'];
         $ev = Conversations::parseFirstAlertEvent(json_encode($flat));
-        self::assertSame([self::ALERT, 'Customer Threat', self::LOC, self::CALL], [$ev->alertId, $ev->rule, $ev->locationId, $ev->callId]);
+        self::assertSame([strtoupper(self::ALERT), 'Customer Threat', self::LOC, self::CALL], [$ev->alertId, $ev->rule, $ev->locationId, $ev->callId]); // ids are kept as sent
         self::assertSame(1793637972, $ev->timestamp->getTimestamp()); // 2026-11-02T16:46:12Z
-        self::assertSame("FirstAlertEvent(alertId='" . self::ALERT . "', timestamp='2026-11-02T16:46:12+00:00')", (string) $ev);
+        self::assertSame("FirstAlertEvent(alertId='" . strtoupper(self::ALERT) . "', timestamp='2026-11-02T16:46:12+00:00')", (string) $ev);
+        self::assertSame($flat, $ev->raw); // the whole payload, as received
+        // the payload is not final: any plain id is accepted
+        self::assertSame('fa-12345', Conversations::parseFirstAlertEvent('{"alert_id": "fa-12345"}')->alertId);
         $nested = ['alert' => ['id' => self::ALERT], 'rule' => ['name' => 'Upset Customer'], 'location' => ['id' => self::LOC],
             'call' => ['id' => self::CALL, 'caller_number' => '+15555550142'], 'fired_at' => '2026-11-02T16:46:12Z'];
         $ev2 = (new Client(email: 'x@example.com', password: 'pw'))->conversations::parseFirstAlertEvent(json_encode($nested));
@@ -272,7 +275,7 @@ final class ConversationsTest extends TestCase
 
     public function testParseFirstAlertEventRefusesBadBodies(): void
     {
-        foreach (['not json', '[1]', '{"alert_id": "not-a-uuid"}', '{}'] as $bad) {
+        foreach (['not json', '[1]', '{"alert_id": ""}', '{"alert_id": 5}', '{}'] as $bad) {
             try {
                 Conversations::parseFirstAlertEvent($bad);
                 self::fail("expected WebhookPayloadError for $bad");

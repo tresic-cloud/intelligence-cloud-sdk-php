@@ -5,14 +5,15 @@ declare(strict_types=1);
 namespace IntelligenceCloud\Webhook;
 
 /**
- * Where the Deduplicator remembers ids. Implement it over a shared store (a database or cache) or your
- * framework's cache to de-duplicate across workers.
+ * Where the Deduplicator remembers delivery keys. Implement it over a shared store (a database or
+ * cache) to recognise exact re-deliveries across workers.
+ *
+ * `has` only checks; `add` records, and is called after your durable write succeeded.
  */
 interface DedupStore
 {
-    /**
-     * Record $id. Return true if it was new, false if it was already there. Implementations
-     * shared between processes should do this atomically (an insert-if-absent, e.g. INSERT … ON CONFLICT DO NOTHING).
-     */
-    public function add(string $id): bool;
+    public function has(string $key): bool;
+
+    /** Record $key. Recording a key that is already there is not an error. */
+    public function add(string $key): void;
 }
