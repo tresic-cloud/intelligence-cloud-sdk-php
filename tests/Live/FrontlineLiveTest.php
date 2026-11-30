@@ -195,6 +195,7 @@ final class FrontlineLiveTest extends LiveTestCase
     public static function conversationLayerChecks(Client $ic): bool
     {
         $conv = $ic->conversations;
+        $steps = []; // step name => a count or a fixed word: printed at the end, never any content
         $now = new \DateTimeImmutable('now');
         $ago = static fn (int $days): \DateTimeImmutable => $now->modify("-{$days} days");
         $teams = $conv->teams();
@@ -211,7 +212,10 @@ final class FrontlineLiveTest extends LiveTestCase
             self::briefOk($b);
             self::assertTrue($b->keyPoints === [] && $b->tasks === [], 'list results carry the summary fields only');
         }
+        $steps['teams'] = count($teams);
+        $steps['calls'] = count($briefs);
         if ($briefs === []) {
+            fwrite(STDERR, "\nsteps: teams: " . count($teams) . ", calls: 0\n");
             return false;
         }
         $whens = array_map(static fn (CallBrief $b) => $b->when->getTimestamp(), array_values(array_filter($briefs, static fn (CallBrief $b) => $b->when !== null)));
@@ -222,13 +226,20 @@ final class FrontlineLiveTest extends LiveTestCase
         $first = $conv->brief($briefs[0]->id);
         self::briefOk($first);
         self::assertTrue($first->id === $briefs[0]->id, 'brief is the call asked for');
+        $steps['brief'] = 'ran';
+        $steps['brief key points'] = count($first->keyPoints);
+        $steps['brief tasks'] = count($first->tasks);
+        $steps['brief topics'] = count($first->topics);
+        $steps['brief alerts'] = count($first->alerts);
         $ref = $conv->reference($first);
         self::assertTrue($ref->kind === 'call' && $ref->id === $first->id && $ref->link === $first->link, 'call reference carries the id and link');
         $transcript = $conv->transcript($first->id);
         foreach ($transcript as $seg) {
             self::assertTrue(is_array($seg) && array_diff(array_keys($seg), ['time', 'speaker', 'name', 'text']) === [], 'transcript segments carry only the published fields');
         }
+        $steps['transcript segments'] = count($transcript);
         $link = $conv->recordingLink($first->id);
+        $steps['recording link'] = $link === null ? 'none' : 'ran';
         self::assertTrue($link === null || (str_starts_with($link->url, 'https://')
             && !str_contains(print_r($link, true), $link->url) && !str_contains(var_export($link, true), $link->url)), 'recording link is https and not printed');
 
@@ -248,6 +259,7 @@ final class FrontlineLiveTest extends LiveTestCase
                 self::briefOk($b);
             }
         }
+        $steps['caller history'] = $number !== null ? count($history) : 'no full number found';
         unset($number, $raw);
 
         $alerts = $conv->alerts(since: $ago(14), limit: 10);
@@ -255,6 +267,8 @@ final class FrontlineLiveTest extends LiveTestCase
         foreach ($alerts as $a) {
             self::alertOk($a);
         }
+        $steps['alerts'] = count($alerts);
+        $steps['alert by id'] = 'no alerts';
         if ($alerts !== []) {
             $one = $conv->alert($alerts[0]->id);
             self::assertTrue($one !== null && $one->id === $alerts[0]->id, 'alert is the alert asked for');
@@ -262,6 +276,7 @@ final class FrontlineLiveTest extends LiveTestCase
             if ($one->call !== null) {
                 self::briefOk($one->call);
             }
+            $steps['alert by id'] = $one->call !== null ? 'ran, with call' : 'ran, no call';
             $ref = $conv->reference($one);
             self::assertTrue($ref->kind === 'alert' && $ref->id === $one->id && $ref->link === $one->link, 'alert reference carries the id and link');
         }
@@ -279,6 +294,8 @@ final class FrontlineLiveTest extends LiveTestCase
             self::assertTrue($t instanceof TaskBrief && $t->id !== '', 'open tasks are TaskBriefs with an id');
         }
 
+        $steps['open tasks'] = count($tasks);
+        $steps['team view'] = 'no teams';
         if ($teams !== []) {
             $view = $conv->teamView($teams[0], since: $ago(2));
             self::assertTrue($view->team === $teams[0]->locationId, 'team view is the team asked for');
@@ -291,6 +308,7 @@ final class FrontlineLiveTest extends LiveTestCase
             foreach ($view->alerts as $a) {
                 self::alertOk($a);
             }
+            $steps['team view'] = sprintf('ran, %d briefs, %d alerts', count($view->briefs), count($view->alerts));
         }
 
         try {
@@ -301,8 +319,10 @@ final class FrontlineLiveTest extends LiveTestCase
             foreach ($topics->topics as $t) {
                 self::assertTrue(isset($t['name'], $t['call_count']), 'topics carry a name and a count');
             }
+            $steps['topics'] = sprintf('ran, %d topics, %d rising', count($topics->topics), count($topics->rising));
         } catch (ApiError $e) { // the login has no Insights Hub access
             self::assertTrue(in_array($e->status, [403, 404], true), 'topics without access answers 403 or 404');
+            $steps['topics'] = sprintf('refused (%d)', $e->status);
         }
 
         $bad = [
@@ -319,6 +339,8 @@ final class FrontlineLiveTest extends LiveTestCase
             }
             self::assertTrue($refused, 'calls refuses a window over 31 days, a limit over 200, and day with since');
         }
+        $steps['refused inputs'] = count($bad) + 1; // the three above and the alert status
+        fwrite(STDERR, "\nsteps: " . implode(', ', array_map(static fn ($k, $v) => "$k: $v", array_keys($steps), $steps)) . "\n");
         return true;
     }
 
