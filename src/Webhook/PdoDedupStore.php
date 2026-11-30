@@ -56,12 +56,31 @@ final class PdoDedupStore implements DedupStore
 
     public function add(string $key): void
     {
+        // An insert that ignores a conflict, so a repeat is not an error and, on PostgreSQL, does not abort a
+        // surrounding transaction. Other drivers: look first, then insert.
+        $id = self::id($key);
+        $now = gmdate('Y-m-d\TH:i:s\Z');
         try {
-            $this->pdo->prepare(sprintf('INSERT INTO %s (id, received_at) VALUES (?, ?)', $this->table))
-                ->execute([self::id($key), gmdate('Y-m-d\TH:i:s\Z')]);
+            switch ((string) $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME)) {
+                case 'sqlite':
+                    $sql = 'INSERT OR IGNORE INTO %s (id, received_at) VALUES (?, ?)';
+                    break;
+                case 'mysql':
+                    $sql = 'INSERT IGNORE INTO %s (id, received_at) VALUES (?, ?)';
+                    break;
+                case 'pgsql':
+                    $sql = 'INSERT INTO %s (id, received_at) VALUES (?, ?) ON CONFLICT (id) DO NOTHING';
+                    break;
+                default:
+                    if ($this->has($key)) {
+                        return;
+                    }
+                    $sql = 'INSERT INTO %s (id, received_at) VALUES (?, ?)';
+            }
+            $this->pdo->prepare(sprintf($sql, $this->table))->execute([$id, $now]);
         } catch (\PDOException $e) {
-            if (in_array((string) $e->getCode(), ['23000', '23505'], true)) { // SQLSTATE unique violation: already remembered
-                return;
+            if (in_array((string) $e->getCode(), ['23000', '23505'], true) && $this->has($key)) {
+                return; // a concurrent writer remembered it first (generic fallback only)
             }
             throw $this->translate($e);
         }

@@ -175,12 +175,16 @@ $admin->accounts->activateAlerts($customer);   // once each team has a manager i
   first run. Without it, a same-named company is used only when its primary contact email is
   `admin.email`; otherwise `ConflictError` (`$errorCode` `company_name_conflict`) is thrown before
   anything is written.
-- **A `Customer` is used as it is.** A helper that takes a `Customer` sends no request to read the
-  layout: the `Customer` you got from `createCustomer` or `getCustomer` is kept up to date inside this
-  process by `addTeam`, `setAlerts` and `setConnector`, as in the other SDKs. A company id makes the
-  helper read the layout first. After another process has changed the customer, read it again with
-  `getCustomer`. A `Customer` is a read-only value: its public fields are what it held when the helper
-  returned.
+- **A `Customer` stays current.** Its public fields read through to the live state: after
+  `$admin->accounts->addTeam($customer, ...)`, `$customer->teams` has the new team; `setAlerts` and
+  `setConnector` update `pending`, each team's rules and its connector, as in the other SDKs. Each access
+  returns fresh read-only value objects (keep `$customer->teams` in a variable if you read it twice). A
+  helper that is given a `Customer` first makes **one cheap live read**, the company's location list, and
+  reads the whole layout again if the teams or Management differ from the object by id or active state; it
+  takes group and rule ids from a live listing of each team it touches, never from the object; and it
+  refuses (`InvalidRequestError`) a `Customer` that carries a location its company does not have. A company
+  id makes the helper read the whole layout instead. A `Customer` you build yourself or restore from
+  serialized form holds only the values it was given (the helpers still read live as above).
 - **Checks first.** Every helper checks all its arguments before it sends anything, sign-in included. Bad
   input throws `InvalidRequestError` with no request made, so it costs no sign-in (sign-in is limited to
   5 a minute); a value of the wrong type is refused by PHP's own types, also before any request.
@@ -800,22 +804,25 @@ key you already have (your own account id) until `createCustomer` returns and yo
 ## How many requests
 
 Measured against `IntelligenceCloud\Testing\FakeApi` with a fresh client (one `GET /me` included, sign-in not
-counted); `tests/Unit/RequestCountsTest.php` pins these numbers, and they are the same as the Python SDK's.
+counted); `tests/Unit/RequestCountsTest.php` pins these numbers. Every helper that is given a `Customer` makes one
+extra read (the company's location list) and takes group and rule ids from a live listing of each team it
+touches (two reads per team); the counts include that.
 The published limits are **5 requests a second per user, bursts of 20, and 50,000 a day per company**.
 
 | Helper | 1-team customer | 10-team customer |
 |---|---|---|
 | `createCustomer` (first run, one team) | 35 | 35 |
-| `addTeam` (the 2nd team; the 10th team) | n/a | 21; 21 (224 for all ten teams) |
+| `addTeam` (the 2nd team; the 10th team) | n/a | 24; 24 |
 | `createCustomer`, re-run | 19 | 19 |
 | `addBaseUser` (customer passed as a company id) | 36 | 90 |
-| `addBaseManager` (on every team) | 29 | 137 |
-| `activateAlerts` | 14 | 86 |
+| `addBaseManager` (on every team) | 32 | 158 |
+| `activateAlerts` | 17 | 107 |
 | `calls` (one page) | 2 | 2 |
 | `brief` | 3 | 3 |
 
 The counts assume two Base Users per team and one manager, a connector that settles at its first check, and
-the customer passed as an object to `addTeam`, `addBaseManager` and `activateAlerts`. **Each further 10
+the customer passed as an object to `addTeam`, `addBaseManager` and `activateAlerts` (a company id adds the
+layout read instead of the location-list read). **Each further 10
 seconds a new connector takes to settle adds one request per connector** (one status check). At 5 a second a
 10-team `addBaseManager` takes about 30 seconds; the client's retries absorb short 429 bursts.
 

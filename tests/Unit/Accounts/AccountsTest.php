@@ -422,10 +422,8 @@ final class AccountsTest extends AccountsTestCase
         $this->client->accounts->addTeam($customer, self::east(), self::eastConn());
         $got = $this->client->accounts->getCustomer($customer->companyId);
         self::assertEquals($customer->management, $got->management);
-        self::assertSame(
-            array_map(fn ($t) => $t->locationId, $customer->teams),
-            array_slice(array_map(fn ($t) => $t->locationId, $got->teams), 0, 1),
-        );
+        // the Customer from createCustomer read through to the live state: it has the team addTeam added
+        self::assertSame(array_map(fn ($t) => $t->locationId, $got->teams), array_map(fn ($t) => $t->locationId, $customer->teams));
         self::assertCount(2, $got->teams);
         self::assertEquals($customer->teams[0]->groups, $got->teams[0]->groups);
         self::assertEquals($customer->teams[0]->rules, $got->teams[0]->rules);

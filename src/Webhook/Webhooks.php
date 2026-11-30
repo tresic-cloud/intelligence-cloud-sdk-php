@@ -7,6 +7,7 @@ namespace IntelligenceCloud\Webhook;
 use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Exception\PayloadTooLargeError;
 use IntelligenceCloud\Exception\WebhookPayloadError;
+use IntelligenceCloud\Internal\CanonicalJson;
 use IntelligenceCloud\Internal\Ids;
 use IntelligenceCloud\Internal\Projector;
 use IntelligenceCloud\Internal\SpecTables;
@@ -35,22 +36,33 @@ final class Webhooks
      */
     public static function parseAfterCallEvent(string|array $body, int $maxBytes = self::MAX_EVENT_BYTES): AfterCallEvent|UnknownEvent
     {
-        $body = self::loadBody($body, $maxBytes);
+        [$assoc, $tree] = self::load($body, $maxBytes);
+        return self::afterCall($assoc, $tree);
+    }
+
+    /**
+     * @param array<string,mixed> $body
+     */
+    private static function afterCall(array $body, mixed $tree): AfterCallEvent|UnknownEvent
+    {
         if (($body['type'] ?? null) !== 'end_of_call_summary') {
             $type = $body['type'] ?? null;
             $version = $body['version'] ?? null;
-            return new UnknownEvent(is_string($type) ? $type : null, is_string($version) ? $version : null, $body);
+            return new UnknownEvent(is_string($type) ? $type : null, is_string($version) ? $version : null, $body, CanonicalJson::serialize($tree));
         }
         $p = Projector::project($body, SpecTables::WEBHOOKS['afterCallSummary']);
-        $call = $p['call'] ?? null;
-        if (!is_array($call) || !isset($call['id']) || !is_string($call['id']) || $call['id'] === '') {
+        // A field the published event marks required that is missing, or has the wrong JSON type, is refused.
+        foreach (['version' => 'string', 'type' => 'string', 'is_test' => 'boolean', 'location_id' => 'string', 'timestamp' => 'string', 'call' => 'object', 'location' => 'object'] as $k => $t) {
+            self::requireType($p, $k, $t, 'event');
+        }
+        $call = $p['call'];
+        foreach (['id' => 'string', 'call_type' => 'string', 'duration_seconds' => 'integer', 'call_date' => 'string'] as $k => $t) {
+            self::requireType($call, $k, $t, 'call');
+        }
+        if ($call['id'] === '') {
             throw new WebhookPayloadError('The event has no call.id.');
         }
-        foreach (['location_id', 'timestamp'] as $k) {
-            if (!isset($p[$k]) || !is_string($p[$k])) {
-                throw new WebhookPayloadError("The event has no {$k}.");
-            }
-        }
+        $canonical = CanonicalJson::serialize(CanonicalJson::project($tree, SpecTables::WEBHOOKS['afterCallSummary']));
         return new AfterCallEvent(
             version: (string) ($p['version'] ?? ''),
             type: 'end_of_call_summary',
@@ -62,7 +74,24 @@ final class Webhooks
             summary: isset($p['summary']) && is_array($p['summary']) ? $p['summary'] : null,
             location: isset($p['location']) && is_array($p['location']) ? $p['location'] : [],
             raw: $p,
+            canonical: $canonical,
         );
+    }
+
+    /** @param array<string,mixed> $where */
+    private static function requireType(array $where, string $key, string $type, string $name): void
+    {
+        $v = $where[$key] ?? null;
+        $ok = match ($type) {
+            'string' => is_string($v),
+            'boolean' => is_bool($v),
+            'integer' => is_int($v),
+            'object' => is_array($v) && ($v === [] || !array_is_list($v)),
+            default => false,
+        };
+        if (!array_key_exists($key, $where) || !$ok) {
+            throw new WebhookPayloadError(sprintf('%s.%s is missing or is not a JSON %s.', $name, $key, $type));
+        }
     }
 
     /**
@@ -74,7 +103,13 @@ final class Webhooks
      */
     public static function parseFirstAlertEvent(string|array $body, int $maxBytes = self::MAX_EVENT_BYTES): FirstAlertEvent
     {
-        $body = self::loadBody($body, $maxBytes);
+        [$body, $tree] = self::load($body, $maxBytes);
+        return self::firstAlert($body, $tree);
+    }
+
+    /** @param array<string,mixed> $body */
+    private static function firstAlert(array $body, mixed $tree): FirstAlertEvent
+    {
         $sub = static fn (string $k): array => is_array($body[$k] ?? null) && !array_is_list($body[$k]) ? $body[$k] : [];
         $alert = $sub('alert');
         $rule = $sub('rule');
@@ -117,6 +152,7 @@ final class Webhooks
             timestamp: $when,
             isTest: ($body['is_test'] ?? null) === true,
             raw: $body,
+            canonical: CanonicalJson::serialize($tree),
         );
     }
 
@@ -140,9 +176,9 @@ final class Webhooks
      * already decoded array.
      *
      * @param string|array<string,mixed> $body
-     * @return array<string,mixed>
+     * @return array{0:array<string,mixed>,1:mixed} the object as an array, and as a tree that keeps objects apart from arrays
      */
-    private static function loadBody(string|array $body, int $maxBytes): array
+    private static function load(string|array $body, int $maxBytes): array
     {
         if (is_string($body)) {
             if (strlen($body) > $maxBytes) {
@@ -151,16 +187,17 @@ final class Webhooks
             if (str_starts_with($body, "\xEF\xBB\xBF")) {
                 $body = substr($body, 3);
             }
-            try {
-                $body = json_decode($body, true, 64, JSON_THROW_ON_ERROR);
-            } catch (\JsonException) {
-                throw new WebhookPayloadError('The body is not JSON.');
+            $tree = CanonicalJson::decode($body); // keeps objects apart from arrays; refuses duplicate keys
+            if (!$tree instanceof \stdClass) {
+                throw new WebhookPayloadError('The body is not a JSON object.');
             }
+            $assoc = json_decode($body, true, 64);
+            return [is_array($assoc) ? $assoc : [], $tree];
         }
         if (!is_array($body) || array_is_list($body)) {
             throw new WebhookPayloadError('The body is not a JSON object.');
         }
-        return $body;
+        return [$body, CanonicalJson::fromArray($body)];
     }
 
     // ------------------------------------------------------------------ keys
@@ -199,12 +236,12 @@ final class Webhooks
         }
         $ev = self::asEvent($event);
         if ($ev instanceof AfterCallEvent) {
-            return sprintf('%s:%s:%s:%s', $ev->type, $ev->locationId, $ev->callId, self::canonicalHash($ev->raw));
+            return sprintf('%s:%s:%s:%s', $ev->type, $ev->locationId, $ev->callId, self::canonicalHash($ev->canonical ?? CanonicalJson::serialize(CanonicalJson::fromArray($ev->raw))));
         }
         if ($ev instanceof FirstAlertEvent) {
-            return sprintf('first_alert:%s:%s', $ev->alertId, self::canonicalHash($ev->raw));
+            return sprintf('first_alert:%s:%s', $ev->alertId, self::canonicalHash($ev->canonical ?? CanonicalJson::serialize(CanonicalJson::fromArray($ev->raw))));
         }
-        return sprintf('%s:%s', $ev->type ?? 'None', self::canonicalHash($ev->raw));
+        return sprintf('%s:%s', $ev->type ?? 'None', self::canonicalHash($ev->canonical ?? CanonicalJson::serialize(CanonicalJson::fromArray($ev->raw))));
     }
 
     /** @param AfterCallEvent|FirstAlertEvent|UnknownEvent|string|array<string,mixed> $item */
@@ -213,11 +250,11 @@ final class Webhooks
         if (!is_string($item) && !is_array($item)) {
             return $item;
         }
-        $body = self::loadBody($item, self::MAX_EVENT_BYTES);
-        $ev = self::parseAfterCallEvent($body);
+        [$body, $tree] = self::load($item, self::MAX_EVENT_BYTES);
+        $ev = self::afterCall($body, $tree);
         if ($ev instanceof UnknownEvent) {
             try {
-                return self::parseFirstAlertEvent($body);
+                return self::firstAlert($body, $tree);
             } catch (WebhookPayloadError) {
                 return $ev;
             }
@@ -225,23 +262,8 @@ final class Webhooks
         return $ev;
     }
 
-    /** @param array<array-key,mixed> $raw */
-    private static function canonicalHash(array $raw): string
+    private static function canonicalHash(string $canonical): string
     {
-        $sort = static function (mixed $v) use (&$sort): mixed {
-            if (!is_array($v)) {
-                return $v;
-            }
-            $v = array_map($sort, $v);
-            if (!array_is_list($v)) {
-                ksort($v, SORT_STRING);
-            }
-            return $v;
-        };
-        $text = json_encode(
-            $sort($raw),
-            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_LINE_TERMINATORS | JSON_PRESERVE_ZERO_FRACTION,
-        );
-        return hash('sha256', $text);
+        return hash('sha256', $canonical);
     }
 }

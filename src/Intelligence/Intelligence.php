@@ -8,6 +8,7 @@ use IntelligenceCloud\Api\Mappings;
 use IntelligenceCloud\Client;
 use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Exception\FrontlineRequiredError;
+use IntelligenceCloud\Internal\Ids;
 use IntelligenceCloud\Internal\Query;
 use IntelligenceCloud\Internal\SpecTables;
 use IntelligenceCloud\Page;
@@ -101,6 +102,7 @@ final class Intelligence
     /** Call detail: summary, analysis, sentiment, tasks. @return array<string,mixed> */
     public function getCall(string $callId): array
     {
+        Ids::requirePath($callId, 'callId');
         $this->requireFrontline();
         $call = Client::unwrap($this->c->calls->getCall($callId)) ?? [];
         unset($call['vcon']); // the recording link comes only from getRecordingUrl()
@@ -110,6 +112,7 @@ final class Intelligence
     /** Transcript lines: time, speaker ("Speaker 1" …), name, text. @return list<array<string,mixed>> */
     public function getTranscript(string $callId): array
     {
+        Ids::requirePath($callId, 'callId');
         $this->requireFrontline();
         return (Client::unwrap($this->c->calls->getCallTranscript($callId)) ?? [])['transcript'] ?? [];
     }
@@ -120,6 +123,7 @@ final class Intelligence
      */
     public function getRecordingUrl(string $callId): ?RecordingLink
     {
+        Ids::requirePath($callId, 'callId');
         $this->requireFrontline();
         $rec = (Client::unwrap($this->c->calls->getCall($callId)) ?? [])['vcon'] ?? null;
         $url = is_array($rec) ? ($rec['recording_url'] ?? null) : null;

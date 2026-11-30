@@ -15,6 +15,8 @@ final class UnknownEvent
         public readonly ?string $type,
         public readonly ?string $version,
         public readonly array $raw,
+        /** @internal the RFC 8785 text of the whole payload */
+        public readonly ?string $canonical = null,
     ) {
     }
 }

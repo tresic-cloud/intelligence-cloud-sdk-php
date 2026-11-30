@@ -24,19 +24,34 @@ final class CustomerDraft
     {
     }
 
+    /** @return array<string,mixed> the fields a Customer shows, as they are now */
+    public function fields(): array
+    {
+        return [
+            'management' => $this->management?->freeze(),
+            'teams' => array_map(static fn (TeamDraft $t) => $t->freeze(), $this->teams),
+            'pending' => $this->pending,
+            'ssoDomainId' => $this->ssoDomainId,
+            'ssoTxtRecord' => $this->ssoTxtRecord,
+            'created' => $this->created,
+            'existing' => $this->existing,
+        ];
+    }
+
     public function freeze(): Customer
     {
-        return new Customer(
-            $this->companyId,
-            $this->management?->freeze(),
-            array_map(static fn (TeamDraft $t) => $t->freeze(), $this->teams),
-            $this->pending,
-            $this->ssoDomainId,
-            $this->ssoTxtRecord,
-            $this->created,
-            $this->existing,
-            $this,
-        );
+        $f = $this->fields();
+        return new Customer($this->companyId, $f['management'], $f['teams'], $f['pending'], $f['ssoDomainId'], $f['ssoTxtRecord'], $f['created'], $f['existing'], $this);
+    }
+
+    /** Take the layout of a freshly read draft (management, teams, pending, SSO), keeping this draft's created and existing lists. */
+    public function replaceLayoutFrom(self $fresh): void
+    {
+        $this->management = $fresh->management;
+        $this->teams = $fresh->teams;
+        $this->pending = $fresh->pending;
+        $this->ssoDomainId = $fresh->ssoDomainId;
+        $this->ssoTxtRecord = $fresh->ssoTxtRecord;
     }
 
     /** A draft from a Customer that has none (one built by hand, or restored from storage). */

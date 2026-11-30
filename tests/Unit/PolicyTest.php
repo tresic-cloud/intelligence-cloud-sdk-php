@@ -48,6 +48,9 @@ use Psr\Http\Message\RequestInterface;
 final class PolicyTest extends TestCase
 {
     private const UID = '0193b6d0-0000-7a3b-8c4d-000000000001';
+    private const CTX_NEVER_LEFT = ['errno' => 7, 'connect_time' => 0.0, 'pretransfer_time' => 0.0, 'request_size' => 0];
+    /** A timeout on a connection that was already open: connect time 0, but the request was written. */
+    private const CTX_REUSED_TIMEOUT = ['errno' => 28, 'connect_time' => 0.0, 'pretransfer_time' => 4.0E-5, 'request_size' => 90];
 
     // ------------------------------------------------------------------ the error tree (copy this table)
 
@@ -339,10 +342,10 @@ final class PolicyTest extends TestCase
                 $sent[] = 'refresh';
                 $refreshes++;
                 if ($refreshes === 1) {
-                    return new ConnectException('no route', $r, null, ['errno' => 7]); // never reached the server: retried
+                    return new ConnectException('no route', $r, null, self::CTX_NEVER_LEFT); // never reached the server: retried
                 }
                 if ($refreshes === 2) {
-                    return new ConnectException('slow', $r, null, ['errno' => 28, 'connect_time' => 0.02]); // may have been used: not sent again
+                    return new ConnectException('slow', $r, null, self::CTX_REUSED_TIMEOUT); // may have been used: not sent again
                 }
                 return self::signin(900);
             }
@@ -384,7 +387,12 @@ final class PolicyTest extends TestCase
         return [
             '502' => [static fn () => new Response(502, [], '{}')],
             '500' => [static fn () => new Response(500, [], '{}')],
-            'operation timeout after connecting (28)' => [$ex(28, ['connect_time' => 0.01])],
+            'operation timeout after connecting (28)' => [$ex(28, ['connect_time' => 0.01, 'pretransfer_time' => 0.02, 'request_size' => 90])],
+            // keep-alive: connect time is 0 although the request was written (reviewer probe: the same token arrived twice)
+            'timeout on a reused connection (28, connect time 0, request written)' => [static fn (RequestInterface $r) => new ConnectException('x', $r, null, self::CTX_REUSED_TIMEOUT)],
+            'TLS failure after the request began (35, request written)' => [$ex(35, ['request_size' => 90, 'pretransfer_time' => 0.02])],
+            'could not connect, but the context has no request figures' => [$ex(7)],
+            'request size without a pretransfer time' => [$ex(7, ['request_size' => 0])],
             'connection reset (56)' => [$ex(56)],
             'nothing received (52)' => [$ex(52)],
             'unreadable body (61)' => [static fn (RequestInterface $r) => new RequestException('x', $r, null, null, ['errno' => 61])],
@@ -407,7 +415,7 @@ final class PolicyTest extends TestCase
             'could not connect (7)' => [7, []],
             'TLS handshake failed (35)' => [35, []],
             'certificate refused (60)' => [60, []],
-            'connect timeout (28, no connection made)' => [28, ['connect_time' => 0.0]],
+            'connect timeout (28, nothing written)' => [28, ['connect_time' => 0.0]],
         ];
     }
 
@@ -415,13 +423,16 @@ final class PolicyTest extends TestCase
     #[DataProvider('neverLeft')]
     public function testARefreshThatNeverLeftIsSentAgain(int $errno, array $ctx): void
     {
-        $sent = $this->runRefresh(static fn (RequestInterface $r) => new ConnectException('x', $r, null, ['errno' => $errno] + $ctx));
+        $sent = $this->runRefresh(static fn (RequestInterface $r) => new ConnectException('x', $r, null, ['errno' => $errno, 'request_size' => 0, 'pretransfer_time' => 0.0] + $ctx));
         self::assertSame(['refresh:R1', 'refresh:R1'], $sent);
     }
 
     public function testTheNetworkErrorSaysWhetherTheRequestLeft(): void
     {
-        foreach ([[7, [], false], [6, [], false], [28, ['connect_time' => 0.0], false], [28, ['connect_time' => 0.3], true], [56, [], true], [null, [], true]] as [$errno, $more, $sent]) {
+        $none = ['request_size' => 0, 'pretransfer_time' => 0.0, 'connect_time' => 0.0];
+        $written = ['request_size' => 90, 'pretransfer_time' => 0.02, 'connect_time' => 0.01];
+        foreach ([[7, $none, false], [6, $none, false], [28, $none, false], [35, $none, false],
+            [28, $written, true], [35, $written, true], [7, ['connect_time' => 0.0], true], [7, [], true], [56, $none, true], [null, $none, true]] as [$errno, $more, $sent]) {
             $c = $this->handled(fn (RequestInterface $r) => new ConnectException('x', $r, null, ($errno !== null ? ['errno' => $errno] : []) + $more), ['maxRetries' => 0]);
             try {
                 $c->login();
@@ -435,7 +446,7 @@ final class PolicyTest extends TestCase
 
     public function testTheFakeCatchesRefreshTokenReuse(): void
     {
-        foreach ([['status' => 502], ['status' => 503], ['network' => 'read_timeout'], ['network' => 'write_timeout'], ['network' => 'undecodable']] as $failure) {
+        foreach ([['status' => 502, 'afterRotation' => true], ['status' => 503, 'afterRotation' => true], ['network' => 'read_timeout'], ['network' => 'write_timeout'], ['network' => 'reused_timeout'], ['network' => 'undecodable']] as $failure) {
             $api = new FakeApi();
             $api->seedCalls(1);
             $me = $api->client(role: 'user');
@@ -447,6 +458,21 @@ final class PolicyTest extends TestCase
             self::assertNotContains('refresh_reused', $kinds, json_encode($failure));
             self::assertSame(['refresh', 'login'], array_slice($kinds, -2), json_encode($failure));
         }
+    }
+
+    public function testAStatusOnRefreshBeforeProcessingLeavesTheTokenUnusedAndTheClientSignsIn(): void
+    {
+        $api = new FakeApi();
+        $api->seedCalls(1);
+        $me = $api->client(role: 'user');
+        $me->conversations->calls();
+        $api->expireAccessTokens();
+        $api->failNext(status: 503, path: '/auth/refresh'); // the default: before the platform used the token
+        $me->conversations->calls();
+        $kinds = array_map(static fn ($e) => $e[0], $api->authLog());
+        self::assertNotContains('refresh_reused', $kinds);
+        self::assertSame('login', end($kinds)); // never resent: the client signed in
+        self::assertSame(1, count(array_filter($kinds, fn ($k) => $k === 'login')) - 1);
     }
 
     // ------------------------------------------------------------------ B2: arguments read once
@@ -716,7 +742,7 @@ final class PolicyTest extends TestCase
         }
         $public = array_map(fn (\ReflectionMethod $m) => $m->getName(), (new \ReflectionClass($api))->getMethods(\ReflectionMethod::IS_PUBLIC));
         $props = array_map(fn (\ReflectionProperty $p) => $p->getName(), (new \ReflectionClass($api))->getProperties(\ReflectionProperty::IS_PUBLIC));
-        $all = array_values(array_diff(array_merge($public, $props), ['__construct']));
+        $all = array_values(array_diff(array_merge($public, $props), ['__construct', '__debugInfo']));
         sort($all);
         $want = ['client', 'httpHandler', 'seedCustomer', 'seedCalls', 'connectorOutcome', 'failNext', 'failWrite', 'networkDown', 'rateLimit',
             'expireAccessTokens', 'requests', 'writes', 'writesSince', 'count', 'resetLog', 'authLog', 'products', 'numbers', 'faNumbers', 'ihNumbers', 'groupMembers'];

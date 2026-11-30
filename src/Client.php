@@ -41,6 +41,7 @@ use IntelligenceCloud\Exception\NotFoundError;
 use IntelligenceCloud\Exception\PasswordExpiredError;
 use IntelligenceCloud\Exception\RateLimitError;
 use IntelligenceCloud\Exception\ValidationError;
+use IntelligenceCloud\Internal\Ids;
 use IntelligenceCloud\Internal\Projector;
 use IntelligenceCloud\Internal\Query;
 use IntelligenceCloud\Internal\SpecTables;
@@ -240,7 +241,11 @@ final class Client
         $options['requestedNumbers'] = $body !== null ? self::requestedNumbers($body) : [];
         $options['extensionConflict'] = in_array($operationId, self::EXTENSION_CONFLICT, true) || $options['requestedNumbers'] !== [];
         $headers = $options['headers'] ?? [];
-        $res = $this->budget(fn () => $this->exchange($op['method'], $path, $qs, $body, $headers, $operationId, true, true, $retrySafe, false, $options));
+        // The body goes into the closure wrapped: a closure's captured variables show in a trace.
+        $secret = new \SensitiveParameterValue($body);
+        $res = $this->budget(function () use ($op, $path, $qs, $headers, $operationId, $retrySafe, $options, $secret) {
+            return $this->exchange($op['method'], $path, $qs, $secret->getValue(), $headers, $operationId, true, true, $retrySafe, false, $options);
+        });
         $status = $res->getStatusCode();
         $decoded = $this->decode($res);
         if ($status >= 300) { // redirects are not followed and count as errors
@@ -377,7 +382,9 @@ final class Client
      */
     private function renew(#[\SensitiveParameter] ?string $stale): Tokens
     {
+        $stale = new \SensitiveParameterValue($stale); // a captured variable would show in a trace
         return $this->tokenStore->withLock(function () use ($stale): Tokens {
+            $stale = $stale->getValue();
             $cur = $this->tokenStore->get();
             if ($cur !== null && $cur->accessToken !== $stale && !$cur->expiresWithin(self::RENEW_MARGIN)) {
                 return $cur;
@@ -594,15 +601,16 @@ final class Client
         array $options,
     ): ResponseInterface {
         $remaining = $this->remaining();
-        if ($remaining <= 0) {
+        if ($remaining < 0.005) {
+            // Guzzle turns a timeout under a millisecond into 0 (no timeout): stop here instead of sending
             throw new NetworkError('timeout', 'deadline reached', false, $operationId);
         }
-        $seconds = min($this->timeout, $remaining);
+        $seconds = max(0.001, min($this->timeout, $remaining));
         $h = $this->baseHeaders() + $headers;
         if ($token !== null) {
             $h['Authorization'] = 'Bearer ' . $token;
         }
-        $req = ['headers' => $h, 'http_errors' => false, 'allow_redirects' => false, 'timeout' => $seconds, 'connect_timeout' => $seconds * 0.2];
+        $req = ['headers' => $h, 'http_errors' => false, 'allow_redirects' => false, 'timeout' => $seconds, 'connect_timeout' => max(0.001, $seconds * 0.2)];
         if ($query !== []) {
             $req['query'] = http_build_query($query, '', '&', PHP_QUERY_RFC3986);
         }
@@ -631,15 +639,17 @@ final class Client
     }
 
     /**
-     * What a failed transfer was, from the cURL error number the handler reports (Guzzle puts it in
-     * the handler context). Returns [kind, detail, requestSent].
+     * What a failed transfer was, from the cURL error number and the transfer figures the handler
+     * reports in the handler context. Returns [kind, detail, requestSent].
      *
-     * Never left (requestSent false; the server cannot have acted): could not resolve the host (6),
-     * could not connect (7: refused, unreachable), a failed TLS handshake or certificate check
-     * (35, 51, 58, 60), a bad proxy host (5), and a timeout (28) before any connection was made.
-     * Everything else may have left: an operation timeout after connecting, a connection reset (56),
-     * nothing received (52), an unreadable body, and any error without a cURL number (another
-     * handler, an injected failure). When unsure the answer is "may have left".
+     * A failure counts as "never left" (requestSent false; the server cannot have acted) ONLY when
+     * both `request_size` and `pretransfer_time` are 0 (no request bytes were prepared or written) AND
+     * the error is one that happens before a request: 6 (could not resolve, 5 for a proxy), 7 (could
+     * not connect), 35, 51, 58, 60 (TLS), or 28 (a timeout, before the connection was made). On a
+     * connection that was already open (keep-alive) `connect_time` is 0 even though the request was
+     * written, so it is not used; a reused connection that times out shows a request size and a pretransfer
+     * time. When the context lacks those two figures (another handler, a test double) the failure may
+     * have left. When unsure the answer is "may have left".
      *
      * @return array{0:string,1:string,2:bool}
      */
@@ -649,8 +659,10 @@ final class Client
         $errno = isset($ctx['errno']) && is_int($ctx['errno']) ? $ctx['errno'] : null;
         $name = (new \ReflectionClass($e))->getShortName();
         $detail = $errno !== null ? sprintf('%s, cURL error %d', $name, $errno) : $name;
-        $unsent = in_array($errno, [5, 6, 7, 35, 51, 58, 60], true)
-            || ($errno === 28 && array_key_exists('connect_time', $ctx) && (float) $ctx['connect_time'] <= 0.0);
+        $nothingWritten = isset($ctx['request_size'], $ctx['pretransfer_time'])
+            && is_numeric($ctx['request_size']) && is_numeric($ctx['pretransfer_time'])
+            && (int) $ctx['request_size'] === 0 && (float) $ctx['pretransfer_time'] === 0.0;
+        $unsent = $nothingWritten && in_array($errno, [5, 6, 7, 28, 35, 51, 58, 60], true);
         $kind = $errno === 28 ? 'timeout' : (in_array($errno, [23, 61], true) ? 'decoding' : 'transport');
         return [$kind, $detail, !$unsent];
     }
@@ -677,8 +689,8 @@ final class Client
     /** Retry-After in seconds, or null when absent or not a number of seconds. */
     private static function retryAfterSeconds(ResponseInterface $res): ?float
     {
-        $v = trim($res->getHeaderLine('Retry-After'));
-        return $v !== '' && is_numeric($v) ? max(0.0, (float) $v) : null;
+        $v = $res->getHeaderLine('Retry-After');
+        return preg_match('/\A[0-9]+(\.[0-9]+)?\z/', $v) === 1 ? (float) $v : null;
     }
 
     /**
@@ -687,9 +699,8 @@ final class Client
      */
     private function backoff(int $attempt, ?string $retryAfter): ?float
     {
-        $v = $retryAfter !== null ? trim($retryAfter) : '';
-        if ($v !== '' && is_numeric($v)) {
-            $wait = max(0.0, (float) $v);
+        if ($retryAfter !== null && preg_match('/\A[0-9]+(\.[0-9]+)?\z/', $retryAfter) === 1) {
+            $wait = (float) $retryAfter;
             return $wait > self::MAX_RETRY_AFTER ? null : $wait;
         }
         $base = min(8.0, 0.5 * (2 ** $attempt));
@@ -833,7 +844,7 @@ final class Client
             if (!is_string($v) || $v === '') {
                 throw new InvalidRequestError(sprintf('%s needs %s.', $operationId, $m[1]));
             }
-            return rawurlencode($v);
+            return rawurlencode(Ids::requirePath($v, $operationId . ' ' . $m[1]));
         }, $template);
     }
 

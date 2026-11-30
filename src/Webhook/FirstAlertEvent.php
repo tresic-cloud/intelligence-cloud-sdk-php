@@ -23,6 +23,8 @@ final class FirstAlertEvent implements \Stringable
         public readonly ?\DateTimeImmutable $timestamp = null,
         public readonly bool $isTest = false,
         public readonly array $raw = [],
+        /** @internal the RFC 8785 text of the whole payload */
+        public readonly ?string $canonical = null,
     ) {
     }
 

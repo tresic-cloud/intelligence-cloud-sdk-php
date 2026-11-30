@@ -28,6 +28,8 @@ final class AfterCallEvent
         public readonly ?array $summary,
         public readonly array $location,
         public readonly array $raw,
+        /** @internal the RFC 8785 text of the projected event the delivery key is hashed from */
+        public readonly ?string $canonical = null,
     ) {
     }
 

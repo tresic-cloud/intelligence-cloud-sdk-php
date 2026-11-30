@@ -17,6 +17,8 @@ use IntelligenceCloud\Accounts\PersonSpec;
 use IntelligenceCloud\Accounts\TeamSpec;
 use IntelligenceCloud\Client;
 use IntelligenceCloud\Exception\InvalidRequestError;
+use IntelligenceCloud\Accounts\Secrets;
+use IntelligenceCloud\Internal\Dates;
 use IntelligenceCloud\Internal\Ids;
 use IntelligenceCloud\Internal\SpecTables;
 use Psr\Http\Message\RequestInterface;
@@ -55,7 +57,7 @@ final class FakeApi
 {
     public const CONNECTOR_OUTCOMES = ['active', 'connected', 'error', 'stuck'];
     /** Failures `failNext(network: …)` can produce. */
-    public const NETWORK_FAILURES = ['connect', 'read_timeout', 'write_timeout', 'undecodable'];
+    public const NETWORK_FAILURES = ['connect', 'read_timeout', 'write_timeout', 'reused_timeout', 'undecodable'];
 
     private const RESELLER = '00000000-0000-4000-8000-0000000000aa';
     private const VERTICAL = '00000000-0000-4000-8000-0000000000bb';
@@ -157,6 +159,12 @@ final class FakeApi
         usort($rows, static fn ($a, $b) => [$a[0], $a[1]] <=> [$b[0], $b[1]]);
         $this->ops = $rows;
         $this->register();
+    }
+
+    /** @return array<string,mixed> */
+    public function __debugInfo(): array
+    {
+        return ['requests' => count($this->requests), 'role' => $this->role, 'strict' => $this->strict]; // no state, no secrets
     }
 
     // ================================================================== public surface
@@ -267,16 +275,21 @@ final class FakeApi
      * Make the next request that matches `$method` and the path regex `$path` (without /api/v1;
      * sign-in is "/auth/login", renewal "/auth/refresh") fail once: with HTTP `$status`, or with a
      * `$network` failure: "connect" (never left), "read_timeout" or "write_timeout" (left, no answer),
-     * or "undecodable" (an answer that cannot be read). A renewal that fails in any way except
-     * "connect" has already used its refresh token, as a gateway error after the platform would.
+     * "reused_timeout" (a timeout after the request was written on a connection that was already open:
+     * its connect time is 0, but the request left), or "undecodable" (an answer that cannot be read). A
+     * renewal that fails with a network failure other than "connect" has used its refresh token. A
+     * renewal that fails with a status answers before the token is used (a 429 always does), unless
+     * `$afterRotation` is true: then the platform rotated the token and the gateway failed after it.
      *
      * The network failures are Guzzle exceptions as a real transfer would raise them, with the cURL
-     * error number in the handler context: connect is a ConnectException with errno 7 (could not
-     * connect); read_timeout and write_timeout are a ConnectException with errno 28 and a connect time
-     * (connected, then timed out: the request may have left); undecodable is a RequestException with
+     * error number and transfer figures in the handler context: connect is a ConnectException with errno 7
+     * and request size and pretransfer time 0 (could not connect: nothing left); read_timeout and
+     * write_timeout are errno 28 after a connection was made, with a request size and pretransfer time
+     * (the request may have left); reused_timeout is errno 28 with connect time 0 but a request size and a
+     * pretransfer time (an open connection: the request left); undecodable is a RequestException with
      * errno 61 (the answer could not be decoded).
      */
-    public function failNext(?int $status = null, ?string $network = null, ?string $method = null, ?string $path = null, ?float $retryAfter = null): void
+    public function failNext(?int $status = null, ?string $network = null, ?string $method = null, ?string $path = null, ?float $retryAfter = null, bool $afterRotation = false): void
     {
         if (($status === null) === ($network === null)) {
             throw new \InvalidArgumentException('failNext: give status or network');
@@ -285,7 +298,7 @@ final class FakeApi
             throw new \InvalidArgumentException('network: one of ' . implode(', ', self::NETWORK_FAILURES));
         }
         $this->nextFailures[] = ['status' => $status, 'network' => $network, 'method' => $method,
-            'path' => $path !== null ? '#^' . $path . '$#' : null, 'retry_after' => $retryAfter];
+            'path' => $path !== null ? '#^' . $path . '$#' : null, 'retry_after' => $retryAfter, 'after' => $afterRotation];
     }
 
     /** Every request fails as if there were no network (the client throws a network error). */
@@ -479,7 +492,7 @@ final class FakeApi
     private function dispatch(RequestInterface $req): Response
     {
         if ($this->down) {
-            throw new ConnectException('cURL error 6: could not resolve host (the fake network is down)', $req, null, ['errno' => 6]);
+            throw new ConnectException('cURL error 6: could not resolve host (the fake network is down)', $req, null, ['errno' => 6, 'connect_time' => 0.0, 'pretransfer_time' => 0.0, 'request_size' => 0]);
         }
         [$count, $retryAfter] = $this->limited;
         if ($count > 0) {
@@ -522,6 +535,9 @@ final class FakeApi
             return $this->json(200, $this->issue($role, $email));
         }
         if ($path === '/auth/refresh') {
+            if ($failure !== null && $failure['network'] === null && (!$failure['after'] || (int) $failure['status'] === 429)) {
+                return $this->failureResponse($failure, $req); // answered before the token was used (a 429 always)
+            }
             $owner = $this->useRefresh(is_array($body) ? ($body['refresh_token'] ?? null) : null);
             $issued = null;
             if ($owner !== null) {
@@ -529,7 +545,7 @@ final class FakeApi
                 $issued = $this->issue($owner[0], $owner[1]);
             }
             if ($failure !== null) {
-                return $this->failureResponse($failure, $req); // the token is used already
+                return $this->failureResponse($failure, $req); // the token is used already (a network failure after sending, or afterRotation)
             }
             if ($owner === null) {
                 return $this->error(401, 'UNAUTHORIZED', 'Invalid refresh token');
@@ -544,7 +560,7 @@ final class FakeApi
             return $this->error(401, 'UNAUTHORIZED', 'The access token is not valid');
         }
         $this->requestRole = $this->access[$token][0];
-        $this->requests[] = new FakeRequest($method, $path, $query, $body, $opId);
+        $this->requests[] = new FakeRequest($method, $path, $query, is_array($body) ? Secrets::mask($body) : $body, $opId);
         if ($failure !== null) {
             return $this->failureResponse($failure, $req);
         }
@@ -658,14 +674,11 @@ final class FakeApi
         if ($fmt === 'uuid' && !Ids::isUuid($value)) {
             return 'not a UUID';
         }
-        if ($fmt === 'date-time' && !preg_match('/^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/', $value)) {
+        if ($fmt === 'date-time' && Dates::parseTimestamp($value) === null) {
             return 'not an RFC 3339 date-time with a time zone';
         }
-        if ($fmt === 'date') {
-            $d = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
-            if ($d === false || $d->format('Y-m-d') !== $value) {
-                return 'not a date (YYYY-MM-DD)';
-            }
+        if ($fmt === 'date' && Dates::parseDate($value) === null) {
+            return 'not a date (YYYY-MM-DD)';
         }
         return null;
     }
@@ -728,7 +741,7 @@ final class FakeApi
         $values = $t === 'array' ? explode(',', $raw) : [$raw];
         foreach ($values as $v) {
             if ($t === 'integer') {
-                if (!preg_match('/^-?\d+$/', $v)) {
+                if (preg_match('/\A-?(0|[1-9][0-9]*)\z/', $v) !== 1) {
                     return 'must be a whole number';
                 }
                 if ((isset($q['minimum']) && (int) $v < $q['minimum']) || (isset($q['maximum']) && (int) $v > $q['maximum'])) {
@@ -812,13 +825,15 @@ final class FakeApi
     {
         switch ($f['network']) {
             case 'connect':
-                throw new ConnectException('cURL error 7: connection refused (FakeApi::failNext)', $req, null, ['errno' => 7]);
+                throw new ConnectException('cURL error 7: connection refused (FakeApi::failNext)', $req, null, ['errno' => 7, 'connect_time' => 0.0, 'pretransfer_time' => 0.0, 'request_size' => 0]);
             case 'read_timeout':
-                throw new ConnectException('cURL error 28: operation timed out (FakeApi::failNext)', $req, null, ['errno' => 28, 'connect_time' => 0.01]);
+                throw new ConnectException('cURL error 28: operation timed out (FakeApi::failNext)', $req, null, ['errno' => 28, 'connect_time' => 0.01, 'pretransfer_time' => 0.02, 'request_size' => 90]);
+            case 'reused_timeout':
+                throw new ConnectException('cURL error 28: operation timed out on a reused connection (FakeApi::failNext)', $req, null, ['errno' => 28, 'connect_time' => 0.0, 'pretransfer_time' => 4.0E-5, 'request_size' => 90]);
             case 'write_timeout':
-                throw new ConnectException('cURL error 28: operation timed out while sending (FakeApi::failNext)', $req, null, ['errno' => 28, 'connect_time' => 0.01]);
+                throw new ConnectException('cURL error 28: operation timed out while sending (FakeApi::failNext)', $req, null, ['errno' => 28, 'connect_time' => 0.01, 'pretransfer_time' => 0.02, 'request_size' => 40]);
             case 'undecodable':
-                throw new RequestException('cURL error 61: unrecognized content encoding (FakeApi::failNext)', $req, null, null, ['errno' => 61]);
+                throw new RequestException('cURL error 61: unrecognized content encoding (FakeApi::failNext)', $req, null, null, ['errno' => 61, 'request_size' => 90, 'pretransfer_time' => 0.02]);
         }
         $headers = $f['retry_after'] !== null ? ['Retry-After' => (string) $f['retry_after']] : [];
         return $this->json((int) $f['status'], ['error' => ['code' => 'FAKE_FAILURE', 'message' => 'Failed on purpose by FakeApi::failNext', 'request_id' => 'req-fake']], $headers);

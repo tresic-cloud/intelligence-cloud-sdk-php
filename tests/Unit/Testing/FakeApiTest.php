@@ -213,7 +213,7 @@ final class FakeApiTest extends TestCase
     /** @return array<string,array{0:string,1:int}> */
     public static function networkFailures(): array
     {
-        return ['connect' => ['connect', 7], 'read timeout' => ['read_timeout', 28], 'write timeout' => ['write_timeout', 28], 'undecodable' => ['undecodable', 61]];
+        return ['connect' => ['connect', 7], 'read timeout' => ['read_timeout', 28], 'write timeout' => ['write_timeout', 28], 'reused connection timeout' => ['reused_timeout', 28], 'undecodable' => ['undecodable', 61]];
     }
 
     #[DataProvider('networkFailures')]
@@ -228,7 +228,13 @@ final class FakeApiTest extends TestCase
         } catch (\GuzzleHttp\Exception\TransferException $e) {
             $ctx = method_exists($e, 'getHandlerContext') ? $e->getHandlerContext() : [];
             self::assertSame($errno, $ctx['errno'] ?? null);
-            self::assertSame($kind === 'connect', !isset($ctx['connect_time']) && $errno === 7);
+            // nothing was written only for "connect": no request size, no pretransfer time
+            self::assertSame($kind === 'connect', $ctx['request_size'] === 0 && $ctx['pretransfer_time'] === 0.0, $kind);
+            if ($kind === 'reused_timeout') {
+                self::assertSame(0.0, $ctx['connect_time']); // an open connection: no connect time, yet the request left
+                self::assertGreaterThan(0, $ctx['request_size']);
+                self::assertGreaterThan(0.0, $ctx['pretransfer_time']);
+            }
         }
     }
 
@@ -236,7 +242,7 @@ final class FakeApiTest extends TestCase
     public static function refreshFailures(): array
     {
         return ['connect never used it' => ['connect', false], 'read timeout used it' => ['read_timeout', true],
-            'undecodable used it' => ['undecodable', true]];
+            'reused-connection timeout used it' => ['reused_timeout', true], 'undecodable used it' => ['undecodable', true]];
     }
 
     #[DataProvider('refreshFailures')]
@@ -255,15 +261,23 @@ final class FakeApiTest extends TestCase
         self::assertSame($used, in_array('refresh_reused', array_column($api->authLog(), 0), true));
     }
 
-    public function testA5xxOnRefreshHasUsedItsToken(): void
+    /** @return array<string,array{0:int,1:bool,2:bool}> status, afterRotation, whether the token was used */
+    public static function statusOnRefresh(): array
+    {
+        return ['503 before processing (the default)' => [503, false, false], '503 after the token was rotated' => [503, true, true],
+            '429 always before' => [429, false, false], '429 even with afterRotation' => [429, true, false]];
+    }
+
+    #[DataProvider('statusOnRefresh')]
+    public function testAStatusOnRefreshUsesTheTokenOnlyWhenAskedTo(int $status, bool $after, bool $used): void
     {
         $api = new FakeApi();
         $http = $this->raw($api);
         $login = json_decode((string) $http->post('/auth/login', ['json' => ['email' => 'a@example.com', 'password' => 'pw']])->getBody(), true);
-        $api->failNext(status: 503, path: '/auth/refresh');
-        self::assertSame(503, $http->post('/auth/refresh', ['json' => ['refresh_token' => $login['refresh_token']]])->getStatusCode());
-        self::assertSame(401, $http->post('/auth/refresh', ['json' => ['refresh_token' => $login['refresh_token']]])->getStatusCode());
-        self::assertContains('refresh_reused', array_column($api->authLog(), 0));
+        $api->failNext(status: $status, path: '/auth/refresh', afterRotation: $after);
+        self::assertSame($status, $http->post('/auth/refresh', ['json' => ['refresh_token' => $login['refresh_token']]])->getStatusCode());
+        self::assertSame($used ? 401 : 200, $http->post('/auth/refresh', ['json' => ['refresh_token' => $login['refresh_token']]])->getStatusCode());
+        self::assertSame($used, in_array('refresh_reused', array_column($api->authLog(), 0), true));
     }
 
     public function testReusingARefreshTokenEndsEverySessionOfThatLogin(): void

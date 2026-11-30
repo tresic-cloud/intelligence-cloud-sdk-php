@@ -9,6 +9,7 @@ use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Exception\WrongLoginError;
 use IntelligenceCloud\Intelligence\Intelligence;
 use IntelligenceCloud\Intelligence\RecordingLink;
+use IntelligenceCloud\Internal\Dates;
 use IntelligenceCloud\Internal\Ids;
 use IntelligenceCloud\Page;
 use IntelligenceCloud\Webhook\FirstAlertEvent;
@@ -112,7 +113,7 @@ final class Conversations
         if (trim($value) === '') {
             throw new InvalidRequestError($name . ': a non-empty id');
         }
-        return trim($value);
+        return Ids::requirePath(trim($value), $name);
     }
 
     private static function checkTeam(TeamRef|string|null $team): void
@@ -128,7 +129,7 @@ final class Conversations
         if ($due === null || $due instanceof \DateTimeInterface) {
             return;
         }
-        if (preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $due, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+        if (Dates::parseDate($due) !== null) {
             return;
         }
         throw new InvalidRequestError('due: a date (YYYY-MM-DD)');
@@ -145,15 +146,11 @@ final class Conversations
     private static function when(\DateTimeInterface|string $value, string $name): \DateTimeImmutable
     {
         if (is_string($value)) {
-            $value = trim($value);
-            if (!preg_match(self::RFC3339, $value)) {
-                throw new InvalidRequestError($name . ': an RFC 3339 date-time with a time zone');
+            $dt = Dates::parseTimestamp(trim($value));
+            if ($dt === null) {
+                throw new InvalidRequestError($name . ': an RFC 3339 date-time with a time zone that exists (2026-11-02T16:41:07Z)');
             }
-            try {
-                return new \DateTimeImmutable($value);
-            } catch (\Exception) {
-                throw new InvalidRequestError($name . ': an RFC 3339 date-time with a time zone');
-            }
+            return $dt;
         }
         return \DateTimeImmutable::createFromInterface($value);
     }
@@ -185,11 +182,11 @@ final class Conversations
         }
         if ($day !== null) {
             if (is_string($day)) {
-                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $day)) {
-                    throw new InvalidRequestError('day: a date (YYYY-MM-DD)');
-                }
                 $tz = self::defaultZone();
-                $d = new \DateTimeImmutable($day . ' 00:00:00', $tz);
+                $d = Dates::parseDate($day, $tz);
+                if ($d === null) {
+                    throw new InvalidRequestError('day: a date that exists (YYYY-MM-DD)');
+                }
             } else {
                 $d = \DateTimeImmutable::createFromInterface($day);
                 $tz = $d->getTimezone();

@@ -6,7 +6,9 @@ namespace IntelligenceCloud\Testing;
 
 /**
  * Request-body rules of the published API (required fields, and the type, enum and format of each top-level
- * field), generated from openapi.yaml for FakeApi's strict mode. Do not edit by hand.
+ * field) for FakeApi's strict mode. It was derived from openapi.yaml and is maintained by hand (there is no
+ * generator for it): `tests/Unit/Testing/BodyRulesDriftTest.php` checks it against the SpecTables the SDK
+ * itself uses, so a spec change that adds, removes or renames a body field fails that test.
  *
  * @internal
  */
