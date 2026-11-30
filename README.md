@@ -27,8 +27,9 @@ SDK documentation: overview https://docs.intelligence.cloud/sdk/, quick start ht
 10. [Testing your code](#testing-your-code)
 11. [Running helpers from more than one process](#running-helpers-from-more-than-one-process)
 12. [How many requests](#how-many-requests)
-13. [Method list](#method-list)
-14. [Examples](#examples)
+13. [Upgrading from 0.2](#upgrading-from-02)
+14. [Method list](#method-list)
+15. [Examples](#examples)
 
 ## Install
 
@@ -82,7 +83,7 @@ maxRetries = 3, connectorTimeout = 600, loginRateLimitWait = 60, maskNumbers = t
 appUrl = 'https://app.intelligence.cloud', deadline = 120, clock = null)`. `userAgent` is sent ahead of
 the SDK's own; `httpClient` is any Guzzle `ClientInterface`; `deadline` bounds one API request with its
 sign-in, renewal, retries and waits (see [Retries](#retries)); `clock` replaces the clock the deadline
-reads (tests). `connectorTimeout` applies to the low-level connector methods only (`$client->connectors->createConnector()` and the others that wait); the account helpers (`createCustomer`, `addTeam`, `setConnector`) wait as long as the `timeout` of the `ConnectorSpec` you give them (default 600 seconds). `getenv()` returns `string|false`: check it before you pass it to the SDK, which declares strict types (`getenv('X') ?: throw new RuntimeException('X is not set')`; the examples cast with `(string)`). If you pass your own HTTP client, keep certificate verification on. The client never follows redirects, and refuses a `baseUrl` that is
+reads. `sleeper` and `clock` are **test hooks**: `sleeper` (default `usleep`) is called for every wait (retries, Retry-After, connector checks), `clock` (default a monotonic clock, in seconds) is read for the deadline; pass your own to run waits instantly or drive time in a test (`FakeApi::client()` passes a no-op `sleeper`). `connectorTimeout` applies to the low-level connector methods only (`$client->connectors->createConnector()` and the others that wait); the account helpers (`createCustomer`, `addTeam`, `setConnector`) wait as long as the `timeout` of the `ConnectorSpec` you give them (default 600 seconds). `getenv()` returns `string|false`: check it before you pass it to the SDK, which declares strict types (`getenv('X') ?: throw new RuntimeException('X is not set')`; the examples cast with `(string)`). If you pass your own HTTP client, keep certificate verification on. The client never follows redirects, and refuses a `baseUrl` that is
 not `https://` (except on localhost).
 
 **Reading values.** A value is a read-only property (`$customer->teams`, `$err->cause`, `$seeded->companyId`, `$api->writes`); an action or a lookup with arguments is a method (`$api->writesSince($start)`, `$api->count(...)`). The older zero-argument methods (`cause()`, `writes()`, `authLog()`, `companyId()`, `callType()` and the like) still work and are deprecated.
@@ -238,13 +239,15 @@ $admin->accounts->activateAlerts($customer);   // every team; a team with no man
 | `changeLicense($customer, $userId, $to, teams: null, line: null)` | `"base_manager"` or `"base_user"`, moving their own line between the team and Management | `Member` |
 | `moveUser($customer, $userId, $fromTeam, $toTeam)` | Moves a Base User's membership and line, or swaps one of a manager's teams; call history stays with the old team | `Member` |
 | `changeLine($customer, $userId, $old, $new)` | A Base User's line: their mapping and the team's lists (a line another Base User still holds stays listed). A manager's own line at Management only | `Member` |
-| `removeUser($customer, $userId, keepLines: false)` | Clears groups and lines, then deactivates; `notes` names teams left with no manager in an alert group (alerts are not changed) | `RemovalSummary` |
-| `activateAlerts($customer, team: null)` | Switches alerts on for every team. `switchedOn` (rule ids) and `noManager` (teams whose alert groups have no manager, so their alerts show in the app only) | `AlertActivation` |
+| `removeUser($customer, $userId, keepLines: false)` | Clears groups and lines, then deactivates; `notes` names teams left with no manager in an alert group (alerts are not changed) | `RemovalSummary` (`userId`, `license`, `releasedLines`, `deactivated`, `notes`) |
+| `activateAlerts($customer, team: null)` | Switches alerts on for every team. `switchedOn` (rule ids) and `noManager` (teams whose alert groups have no manager, so their alerts show in the app only) | `AlertActivation` (`switchedOn`, `noManager`: `NoManagerTeam` with `locationId`, `team`, `missing`) |
 | `sendInvitations($customer, userIds: null)` | Sends invitations not yet sent or expired; re-sends to `userIds` | user ids |
 | `listMembers($customer, license: null, team: null)` | Everyone, with license (`base_user`, `base_manager`, `integration`, `other`), teams and lines | `list<Member>` |
-| `licenseReport($customer)` | People by license and the number of teams (Management not counted) | `LicenseReport` |
-| `syncLines($customer, dryRun: false)` | Makes every line list match the people. Someone with After Call and one line who reads back as `other` keeps their line and is listed under `other` | `LineSyncReport` |
-| `offboardCustomer($customer, deactivateCompany: true)` | Pauses webhooks, stops every connector, deactivates integration users and the company | `OffboardSummary` |
+| `licenseReport($customer)` | People by license and the number of teams (Management not counted) | `LicenseReport` (`baseUser`, `baseManager`, `integration`, `other`, `teams`, `members`) |
+| `syncLines($customer, dryRun: false)` | Makes every line list match the people. Someone with After Call and one line who reads back as `other` keeps their line and is listed under `other` | `LineSyncReport` (`teams`: `TeamLines` by location id with `team`, `lines`, `other`, `firstAlert`, `insightsHub`, `holders`; `applied`) |
+| `offboardCustomer($customer, deactivateCompany: true)` | Pauses webhooks, stops every connector, deactivates integration users and the company | `OffboardSummary` (`webhooksPaused`, `firstAlertWebhooksCleared`, `connectorsDeactivated`, `integrationUsersDeactivated`, `companyDeactivated`) |
+
+A `Member` lists **every** team the person is on after the call, not only the teams named in it. A line (extension or number) must be the whole value `+?[0-9*#]{1,32}`: `"21 10"` or `"21-10"` throws `InvalidRequestError` before any request.
 
 Every helper that takes `$customer` also takes a company id. `$team` is a `Team`, its location id or
 its name. Lines need an **active** connector (a connector that reports `connected` is running too): a
@@ -280,12 +283,13 @@ foreach ($me->conversations->calls() as $brief) {       // today, newest first
 $history = $me->conversations->callerHistory('5555550142', limit: 5);
 $detail  = $me->conversations->brief($callId);          // summary, key points, tasks, sentiment, topics, alerts
 $tasks   = $me->conversations->openTasks();
-$board   = $me->conversations->teamView($teamId);       // for a manager: counts, alerts, open tasks, briefs
+$myTeam  = current(array_filter($me->conversations->teams(), fn ($t) => $t->kind === 'team'));   // teams first, Management last
+$board   = $me->conversations->teamView($myTeam);       // for a manager: counts, alerts, open tasks, briefs
 ```
 
 | Helper | Returns | Limits |
 |---|---|---|
-| `me()`, `teams()` | Who is signed in and the teams they can see. `me()->lines` is `null`: the API gives a user login no way to read its own lines | |
+| `me()`, `teams()` | Who is signed in and the teams they can see: `kind === 'team'` first in name order, Management last (pick "my team" by `kind`). `me()->lines` is `null`: the API gives a user login no way to read its own lines | |
 | `calls(day:, since:, until:, team:, number:, search:, limit: 50)` | `list<CallBrief>`, newest first; default today | window at most 31 days, `limit` at most 200 |
 | `brief($callId)` | One `CallBrief` with key points, tasks, topics and the alerts it raised (read from one page of that day's alerts, so a day with more than 100 alerts can miss some) | no transcript, no recording |
 | `transcript($callId)` | The transcript of one call | one call per request |
@@ -555,9 +559,14 @@ $result = $admin->intelligence->testFirstAlertWebhook($locationId);  // WebhookT
   **a repeated After Call event can carry newer data**: it replaces the earlier one. Store each delivery
   durably under `Deduplicator::upsertKey($event)` (the call id) before acknowledging. Never drop a delivery
   because its call id was seen before.
-- **Check, store, remember.** `$dedup->seen($event)` only checks whether this exact delivery was
+- **Check, compare, store, remember.** `$dedup->seen($event)` only checks whether this exact delivery was
   remembered; `$dedup->remember($event)` records it and is called **after** your durable write. In order:
-  parse → if `seen($event)`: answer 2xx → upsert under `upsertKey($event)` → `remember($event)` → answer 2xx.
+  parse → if `seen($event)`: answer 2xx → load what is stored under `upsertKey($event)` → if
+  `Webhooks::isOlder($event, $stored)`: `remember($event)` and answer 2xx without storing → else upsert →
+  `remember($event)` → answer 2xx. `isOlder` takes the stored event, its body or its timestamp, compares the
+  events' own `timestamp` fields and is false when either has none. **Ordering relies on the event's
+  timestamp; when two deliveries carry the same timestamp, the later arrival wins.** Without the comparison,
+  a v1 that failed to store and is retried after v2 was stored would overwrite newer data with older.
   **If the write fails, answer 5xx and do not remember:** the sender's retry is then processed. An exact
   re-delivery is the same event type, location and call id with the same content (a SHA-256 of the canonical
   JSON of the parsed event, because the payload carries no version marker); a later delivery with newer data
@@ -617,7 +626,14 @@ try {
         http_response_code(204);
         exit;
     }
-    upsertCall($pdo, Deduplicator::upsertKey($event), $event->raw);   // your durable write, keyed on the call id
+    $key = Deduplicator::upsertKey($event);
+    $stored = loadCall($pdo, $key);                  // what you stored for this call (its timestamp), or null
+    if ($stored !== null && Webhooks::isOlder($event, $stored['timestamp'])) {
+        $dedup->remember($event);                    // an older delivery arriving late: keep the newer data
+        http_response_code(204);
+        exit;
+    }
+    upsertCall($pdo, $key, $event->timestamp, $event->raw);   // your durable write, keyed on the call id
     $dedup->remember($event);                        // only after the write succeeded
 } catch (Throwable) {
     http_response_code(503);                         // not remembered: the sender's retry is processed
@@ -750,19 +766,20 @@ final class MyIntegrationTest extends TestCase
 | `FakeApi` | Does |
 |---|---|
 | `new FakeApi(connectorOutcome: 'active', role: 'admin', strict: true)` | A new, empty fake |
-| `client(role: null, ...$clientOptions)` | A real `Client` (role `'admin'` or `'user'`); other named arguments go to the `Client` constructor; waits do not sleep unless you pass `sleeper`; `httpClient` is refused |
-| `seedCustomer(teams: 1, people: true)` | Riverbend Auto Group through the account layer: teams, Management, two Base Users per team, one manager. Returns `SeededCustomer` (`customer`, `baseUsers`, `managers`, `companyId`: read-only properties) |
-| `seedCalls(n: 3, locationId: null, day: null, alerts: true, tasks: true)` | Fictional calls with details, tasks and alerts (555-01xx numbers). Returns the call ids, newest first |
-| `$connectorOutcome` | `'active'`, `'connected'`, `'error'` or `'stuck'` (never settles) for connectors created from now on |
-| `failNext(status: null, network: null, method: null, path: null, retryAfter: null)` | The next matching request fails once: an HTTP status, or `network: 'connect'` (never left), `'read_timeout'`, `'write_timeout'` or `'undecodable'`. A renewal that fails any way but `'connect'` has used its token |
+| `client(role: null, asUser: null, ...$clientOptions)` | A real `Client` (role `'admin'` or `'user'`); other named arguments go to the `Client` constructor; waits do not sleep unless you pass `sleeper`; `httpClient` is refused. `asUser` (role `'user'`): the id or email of a seeded person, so their calls, alerts, tasks and Insights Hub access follow their license and teams (a Base User sees only calls on their own lines, a manager their teams'; Insights Hub answers 403 without the product); clients for the same person share that login's sessions |
+| `seedCustomer(teams: 1, people: true)` | Riverbend Auto Group through the account layer: teams, Management, two Base Users per team, one manager. Returns `SeededCustomer` (`customer`, `baseUsers`, `managers`, `companyId`, `people`: `SeededPerson` with `userId`, `email`, `license`, `teams`, `lines`; all read-only properties) |
+| `seedCalls(n: 3, locationId: null, day: null, alerts: true, tasks: true, recording: false, topics: false)` | Fictional calls with details, tasks and alerts (555-01xx numbers), each reaching a seeded Base User's line in turn. `recording: true` adds a recording link (an example.com address that expires in two hours); `topics: true` fills topic volumes and rising topics. Returns the call ids, newest first |
+| `$connectorOutcome` | `'active'`, `'connected'`, `'error'` or `'stuck'` (never settles) for connection attempts made after it is set (a connector created or restarted later); it does not change connectors already waiting |
+| `settleConnector($connectorOrLocation, $outcome = 'active')` | Settle connectors that are waiting: the one with this id, or every waiting one at this location (`'active'`, `'connected'` or `'error'`); returns how many |
+| `failNext(status: null, network: null, method: null, path: null, retryAfter: null, afterProcessing: false, signIn: null)` | The next matching request fails once: an HTTP status; `network: 'connect'` (never left), `'read_timeout'`, `'write_timeout'`, `'reused_timeout'` or `'undecodable'`; or the next sign-in answers `signIn: 'mfa_required'`, `'password_expired'` or `'invalid_credentials'`. By default the failure comes before the platform acts; `afterProcessing: true` applies the request first and loses the answer. A renewal that fails with a network failure other than `'connect'` has used its token |
 | `failWrite(nth: 1, status: 400)`, `networkDown(down: true)`, `rateLimit(count: 1, retryAfter: 1)`, `expireAccessTokens()` | Simpler knobs: the nth write fails; no network; 429s; every access token expires (the next call renews) |
-| `$requests`, `$writes`, `$authLog` (read-only properties), `writesSince($start)`, `count($method, $pathRegex)`, `resetLog()` | The request log (`FakeRequest`: method, path, query, body, operation). Sign-in and renewal are in `$authLog`: `login`, `refresh`, and `refresh_reused` when a used refresh token was sent again, which ends every session of that login, as on the platform |
+| `$requests`, `$writes`, `$authLog` (read-only properties), `writesSince($start)`, `count($method, $pathRegex)`, `resetLog()` | The request log: **every** request the fake received, including those a knob answered, each `FakeRequest` with `method`, `path`, `query`, `body`, `operation` and `answer` (the HTTP status, or `'network:connect'` and the like), so retries can be counted. Sign-in and renewal attempts are in `$authLog`: `login`, `refresh`, and `refresh_reused` when a used refresh token was sent again, which ends every session of that login, as on the platform |
 | `products($uid, $lid)`, `numbers($uid, $connectorId)`, `faNumbers($lid)`, `ihNumbers($lid)`, `groupMembers($lid, $name)` | State to assert on |
 | `httpHandler()` | The fake as a Guzzle handler, to send a request the SDK would refuse and see how the fake answers |
 
 That table is the whole supported surface; everything else on `FakeApi` is private and may change.
 
-**Strict mode** (`strict: true`) answers with the API's error shape when a request is not what the published
+**Non-strict mode** (`strict: false`) lets a connector type the spec does not list, an unknown query parameter and an unknown body field through; **strict mode** (`strict: true`) answers with the API's error shape when a request is not what the published
 spec defines: an unknown path or method (404); an unknown query parameter, or a query value of the wrong type
 (whole number, true/false), outside its enum or range, or not in its format (uuid, date-time) (400); a body
 missing a required top-level field, carrying a top-level field the spec does not define, or with a top-level
@@ -838,17 +855,37 @@ The published limits are **5 requests a second per user, bursts of 20, and 50,00
 | `createCustomer`, re-run | 18 | 18 |
 | `addBaseUser` (customer passed as a company id) | 36 | 90 |
 | `addBaseManager` (on every team) | 32 | 158 |
-| `activateAlerts` (customer passed as an object; as a company id) | 17; 21 | 107; 120 |
+| `activateAlerts` (customer passed as an object; as a company id), rules off before the call | 15; 21 | 105; 120 |
+| `setAlerts` (both phrase alerts, Customer object) | 8 | 62 |
 | `syncLines` (object; company id) | 11; 19 | 65; 100 |
 | `licenseReport` (object; company id) | 8; 16 | 35; 70 |
 | `calls` (one page) | 2 | 2 |
 | `brief` | 3 | 3 |
 
-A helper given a `Customer` object instead of a company id saves requests: `licenseReport` takes 8 requests for 1 team and 35 for 10, against 16 and 70 with a company id. The object costs one request (the location list it is checked against) and two per team whose group and rule ids the helper uses (live listings), and a team read earlier in the same call is not read again. The counts assume two Base Users per team and one manager, a connector that settles at its first check, and
-the customer passed as an object to `addTeam`, `addBaseManager` and `activateAlerts` (a company id adds the
-layout read instead of the location-list read). **Each further 10
-seconds a new connector takes to settle adds one request per connector** (one status check). At 5 a second a
-10-team `addBaseManager` takes about 30 seconds; the client's retries absorb short 429 bursts.
+A helper given a company id reads the whole layout first (for a 1-team customer 9 requests: the company, its locations, and each location's groups, rules and connectors, plus the domains); given a `Customer` object it reads only the location list it checks the object against (1 request), plus the groups and rules of each team whose ids it uses (2 per team), so passing the object saves 8 requests on a 1-team customer and 35 on a 10-team one for `syncLines` and `licenseReport`. **Worked total:** setting up a ten-team customer end to end with a `Customer` object (create, nine `addTeam`, both phrase alerts, one manager per team, three Base Users per team, activate) takes **2,497 requests**, about **8.3 minutes** at 5 requests a second (`tests/Unit/RequestCountsTest.php` pins it).
+
+The counts assume a freshly seeded customer with two Base Users per team and one manager, alert rules off before `activateAlerts`, a connector that settles at its first check, and the customer passed as an object to `addTeam`. **Each further 10 seconds a new connector takes to settle adds one request per connector** (one status check). At 5 a second a 10-team `addBaseManager` takes about 30 seconds; the client's retries absorb short 429 bursts.
+
+## Upgrading from 0.2
+
+- **Connectors in account helpers:** a connector that does not settle, or ends in error, arrives as `AccountError` (step `"connectors"`) whose cause is `ConnectorTimeoutError` or `ConnectorError`, once everything else is built. A 0.2-style `catch (ConnectorTimeoutError)` around `addTeam` no longer catches it:
+
+```php
+try {
+    $admin->accounts->addTeam($customer, $team, $connector);
+} catch (AccountError $err) {
+    if ($err->find(ConnectorTimeoutError::class) !== null) {   // still settling: run addTeam again later
+        // ...
+    } elseif ($err->find(ConnectorError::class) !== null) {     // ended in error: check stateReason, fix the key, run again
+        // ...
+    }
+}
+```
+
+  The settle timeout is `ConnectorSpec::$timeout` (600 s). The client's `connectorTimeout` and the `$timeout` argument of the low-level `connectors->createConnector()`, `reactivateConnector()` and `deactivateConnector()` apply only to those methods.
+- `Deduplicator::isDuplicate()` is gone: `seen($event)` checks, `remember($event)` records after your write (see "Receive").
+- Account results are typed (`AlertActivation`, `LicenseReport`, `LineSyncReport`, `RemovalSummary`, `OffboardSummary`).
+- `CHANGELOG.md` lists every breaking change.
 
 ## Method list
 

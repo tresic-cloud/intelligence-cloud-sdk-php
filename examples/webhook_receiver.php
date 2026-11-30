@@ -8,11 +8,16 @@
  *
  *   IC_WEBHOOK_TOKEN=… IC_QUEUE_DSN=sqlite:/var/lib/ic/after-call.sqlite (in the PHP-FPM pool environment)
  *
- * In order: parse -> if seen, answer 2xx -> upsert by upsertKey (the call id) -> remember -> answer 2xx.
- * If the write fails, answer 5xx and do NOT remember: the sender's retry is then processed.
+ * In order: parse -> if seen, answer 2xx -> load what is stored under upsertKey (the call id) -> if the
+ * incoming event is older (isOlder): remember, answer 2xx, do not store -> else upsert -> remember ->
+ * answer 2xx. If the write fails, answer 5xx and do NOT remember: the sender's retry is then processed.
  *
  * - A later delivery for the same call can carry newer data. It replaces the stored entry and re-opens
  *   it; only an exact re-delivery (same call, same content) is skipped, by the Deduplicator.
+ * - Deliveries can arrive out of order (a failed v1 is retried after v2 was stored): the table keeps each
+ *   call's event timestamp, and a delivery older than the stored one is remembered and acknowledged
+ *   without overwriting newer data. Ordering relies on the event's timestamp; when two deliveries carry
+ *   the same timestamp, the later arrival wins.
  * - The call is stored before the delivery is acknowledged. Your worker reads the open entries and
  *   confirms each call with getCall() before writing anywhere (the event is only a notification).
  * - Deliveries are not signed. Keep the token out of logs: redact this path in your web server,
@@ -62,7 +67,7 @@ $pdo = new PDO((string) getenv('IC_QUEUE_DSN'));
 $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 // Run once at deploy time, not on every request:
 //   (new PdoDedupStore($pdo, 'ic_webhook_deliveries'))->createTable();
-//   $pdo->exec('CREATE TABLE IF NOT EXISTS ic_calls (call_id VARCHAR(128) PRIMARY KEY, received_at VARCHAR(32) NOT NULL, done INTEGER NOT NULL DEFAULT 0)');
+//   $pdo->exec('CREATE TABLE IF NOT EXISTS ic_calls (call_id VARCHAR(128) PRIMARY KEY, received_at VARCHAR(32) NOT NULL, event_time VARCHAR(40) NOT NULL, done INTEGER NOT NULL DEFAULT 0)');
 $dedup = new Deduplicator(new PdoDedupStore($pdo, 'ic_webhook_deliveries')); // shared by every worker
 
 try {
@@ -70,11 +75,20 @@ try {
         http_response_code(204);
         exit;
     }
-    // The durable write, keyed on the call id: a later delivery replaces the entry and re-opens it.
+    $key = Deduplicator::upsertKey($event);
+    $stored = $pdo->prepare('SELECT event_time FROM ic_calls WHERE call_id = ?');
+    $stored->execute([$key]);
+    $storedTime = $stored->fetchColumn();           // what you stored for this call, or false
+    if ($storedTime !== false && Deduplicator::isOlder($event, (string) $storedTime)) {
+        $dedup->remember($event);                    // an older delivery arriving late: keep the newer data
+        http_response_code(204);
+        exit;
+    }
+    // The durable write, keyed on the call id: a newer delivery replaces the entry and re-opens it.
     $pdo->prepare(
-        'INSERT INTO ic_calls (call_id, received_at, done) VALUES (?, ?, 0) '
-        . 'ON CONFLICT(call_id) DO UPDATE SET done = 0, received_at = excluded.received_at',
-    )->execute([Deduplicator::upsertKey($event), gmdate('Y-m-d\TH:i:s\Z')]);
+        'INSERT INTO ic_calls (call_id, received_at, event_time, done) VALUES (?, ?, ?, 0) '
+        . 'ON CONFLICT(call_id) DO UPDATE SET done = 0, received_at = excluded.received_at, event_time = excluded.event_time',
+    )->execute([$key, gmdate('Y-m-d\TH:i:s\Z'), $event->timestamp]);
     $dedup->remember($event);              // only after the write succeeded
 } catch (Throwable) {
     http_response_code(503);               // not remembered: the sender's retry is processed

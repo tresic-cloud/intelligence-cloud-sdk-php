@@ -8,6 +8,7 @@ use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Exception\PayloadTooLargeError;
 use IntelligenceCloud\Exception\WebhookPayloadError;
 use IntelligenceCloud\Internal\CanonicalJson;
+use IntelligenceCloud\Internal\Dates;
 use IntelligenceCloud\Internal\Ids;
 use IntelligenceCloud\Internal\Projector;
 use IntelligenceCloud\Internal\SpecTables;
@@ -203,6 +204,53 @@ final class Webhooks
     }
 
     // ------------------------------------------------------------------ keys
+
+    /**
+     * True when `$event` is older than what you stored for the same key (`$stored`: the stored event, its
+     * body, its raw text, or its timestamp as a DateTimeInterface or an RFC 3339 string). Compares the
+     * events' own `timestamp` fields; false when either has none, and false when they are equal (the later
+     * arrival wins). Use it between `seen()` and your write, so an out-of-order delivery does not overwrite
+     * newer data.
+     *
+     * @param AfterCallEvent|FirstAlertEvent|string|array<string,mixed> $event
+     */
+    public static function isOlder(AfterCallEvent|FirstAlertEvent|string|array $event, mixed $stored): bool
+    {
+        $new = self::eventTime($event);
+        $old = self::eventTime($stored);
+        return $new !== null && $old !== null && $new < $old;
+    }
+
+    private static function eventTime(mixed $value): ?\DateTimeImmutable
+    {
+        if ($value === null) {
+            return null;
+        }
+        if ($value instanceof \DateTimeInterface) {
+            return \DateTimeImmutable::createFromInterface($value);
+        }
+        if ($value instanceof FirstAlertEvent) {
+            return $value->timestamp;
+        }
+        if ($value instanceof AfterCallEvent) {
+            return Dates::parseTimestamp($value->timestamp);
+        }
+        if (is_string($value) && !str_starts_with(ltrim($value, "\xEF\xBB\xBF \t\r\n"), '{')) {
+            return trim($value) === '' ? null : Dates::parseTimestamp($value);
+        }
+        if (!is_string($value) && !is_array($value)) {
+            return null;
+        }
+        try {
+            $ev = self::asEvent($value);
+        } catch (WebhookPayloadError) {
+            return null;
+        }
+        if ($ev instanceof AfterCallEvent) {
+            return Dates::parseTimestamp($ev->timestamp);
+        }
+        return $ev instanceof FirstAlertEvent ? $ev->timestamp : null;
+    }
 
     /**
      * The RFC 8785 (JSON Canonicalization Scheme) text of a JSON document: keys sorted as the RFC orders them,

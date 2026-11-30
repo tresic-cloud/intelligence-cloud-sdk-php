@@ -353,7 +353,8 @@ final class Conversations
     }
 
     /**
-     * The teams (locations) this person can see. Management is listed with kind "management".
+     * The teams this person can see: those with `kind === 'team'` first, in name order, then Management
+     * (`kind === 'management'`) last. Pick "my team" by `kind === 'team'`.
      *
      * @return list<TeamRef>
      */
@@ -365,6 +366,7 @@ final class Conversations
             $name = (string) ($loc['location_name'] ?? '');
             $out[] = new TeamRef((string) ($loc['id'] ?? ''), $name, str_ends_with($name, ' - Management') ? 'management' : 'team');
         }
+        usort($out, static fn (TeamRef $a, TeamRef $b) => [$a->kind !== 'team', $a->name] <=> [$b->kind !== 'team', $b->name]);
         return $out;
     }
 

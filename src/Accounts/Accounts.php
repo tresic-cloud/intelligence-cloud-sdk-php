@@ -12,6 +12,7 @@ use IntelligenceCloud\Exception\AccountError;
 use IntelligenceCloud\Exception\ApiError;
 use IntelligenceCloud\Exception\ConflictError;
 use IntelligenceCloud\Exception\ConnectorError;
+use IntelligenceCloud\Exception\ConnectorTimeoutError;
 use IntelligenceCloud\Exception\ExtensionMappingError;
 use IntelligenceCloud\Exception\IntelligenceCloudError;
 use IntelligenceCloud\Exception\InvalidRequestError;
@@ -384,9 +385,16 @@ final class Accounts
         return $out;
     }
 
-    private static function line(?string $value, string $name = 'line'): string
+    /**
+     * A line (extension or number): the whole value matches `\+?[0-9*#]{1,32}`, nothing trimmed, the same in
+     * every SDK. Anything else (a space, a dash, letters) is refused before any request.
+     */
+    private static function line(mixed $value, string $name = 'line'): string
     {
-        return (string) self::str($value, $name);
+        if (!is_string($value) || preg_match('/\A\+?[0-9*#]{1,32}\z/', $value) !== 1) {
+            throw new InvalidRequestError($name . ': an extension or number of 1 to 32 digits, * or # (an optional leading +), with no spaces or other characters');
+        }
+        return $value;
     }
 
     private static function setting(?AlertSettings $alerts, string $key): ?AlertSetting
@@ -1097,11 +1105,34 @@ final class Accounts
         $conns = $this->c->connectors;
         $found = $this->findConnector($team->locationId, $cs, $name);
         $label = 'connector:' . $team->name;
-        if ($found !== null && in_array($found['status'] ?? null, [...self::RUNNING, 'connecting'], true) && self::unchanged($found, $name, $cs)) {
+        if ($found !== null && in_array($found['status'] ?? null, self::RUNNING, true) && self::unchanged($found, $name, $cs)) {
             if ($result !== null) {
                 $result->existing[] = $label;
             }
             $team->setConnector($found);
+            return null;
+        }
+        if ($found !== null && ($found['status'] ?? null) === 'connecting' && self::unchanged($found, $name, $cs)) {
+            // Found still settling (an earlier run stopped at "connectors"): check it again, and restart it
+            // once if it does not settle in time.
+            if ($result !== null) {
+                $result->existing[] = $label;
+            }
+            try {
+                $conn = $conns->waitForStatus($team->locationId, (string) $found['id'], [...self::RUNNING, 'error'], $cs->timeout, false);
+            } catch (ConnectorTimeoutError) {
+                $conn = ['status' => 'connecting'];
+            }
+            try {
+                if (!in_array($conn['status'] ?? null, self::RUNNING, true)) {
+                    $conns->deactivateConnector($team->locationId, (string) $found['id'], true, $cs->timeout);
+                    $conn = Client::unwrap($conns->reactivateConnector($team->locationId, (string) $found['id'], true, $cs->timeout)) ?? [];
+                }
+            } catch (ConnectorError $e) {
+                $team->setConnector($e->connector ?? []);
+                return $e;
+            }
+            $team->setConnector($conn);
             return null;
         }
         try {
@@ -1427,7 +1458,22 @@ final class Accounts
             }
             $this->classify($cust, $p);
         }
+        $this->lastIndex = $people; // what the latest read in this call saw (for Member::$teams)
         return $people;
+    }
+
+    /** @var array<string,PersonRecord> */
+    private array $lastIndex = [];
+
+    /**
+     * All of the person's teams as the latest read in this call saw them.
+     *
+     * @param list<string> $fallback
+     * @return list<string>
+     */
+    private function currentTeams(string $uid, array $fallback): array
+    {
+        return isset($this->lastIndex[$uid]) ? array_values($this->lastIndex[$uid]->teams) : $fallback;
     }
 
     private function classify(CustomerDraft $cust, PersonRecord $p): void
@@ -2021,6 +2067,7 @@ final class Accounts
             $this->attachLine($cust, $t, $line, $this->index($cust), [$uid]);
             $run->step = 'invitation';
             $result->invited = $this->invite($cust, $uid, $invite);
+            $result->teams = $this->currentTeams($uid, $result->teams);
         } catch (IntelligenceCloudError $e) {
             $this->stop($run, $e);
         }
@@ -2079,6 +2126,7 @@ final class Accounts
             $result->created = $created;
             $result->lines = $this->managerSetup($cust, $uid, $ts, $own, $companyReports, $created, $detail['status'] ?? null, $run);
             $run->step = 'invitation';
+            $result->teams = $this->currentTeams($uid, $result->teams); // every team they run, not only these
             $result->invited = $this->invite($cust, $uid, $invite);
         } catch (IntelligenceCloudError $e) {
             $this->stop($run, $e);

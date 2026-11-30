@@ -57,6 +57,7 @@ final class FakeApi
 {
     public const CONNECTOR_OUTCOMES = ['active', 'connected', 'error', 'stuck'];
     /** Failures `failNext(network: …)` can produce. */
+    public const SIGN_IN_OUTCOMES = ['mfa_required', 'password_expired', 'invalid_credentials'];
     public const NETWORK_FAILURES = ['connect', 'read_timeout', 'write_timeout', 'reused_timeout', 'undecodable'];
 
     private const RESELLER = '00000000-0000-4000-8000-0000000000aa';
@@ -130,6 +131,7 @@ final class FakeApi
     private array $logins = [];
     private int $tokenN = 0;
     private string $requestRole;
+    private ?string $requestEmail = null;
     /** @var array{0:int,1:int}|null writes left before the failing one, status */
     private ?array $fail = null;
     /** @var list<array<string,mixed>> */
@@ -171,13 +173,16 @@ final class FakeApi
 
     /**
      * A real Client wired to this fake. `$role`: "admin" (an administrator login) or "user" (a
-     * person's own login); default the role given to FakeApi. Other named arguments go to the Client
+     * person's own login); default the role given to FakeApi. `$asUser` (with role "user"): the user id or
+     * email of a person `seedCustomer()` created; the client signs in as them, so the calls, alerts, tasks and
+     * Insights Hub it sees follow their license and teams. Clients for the same person share that login's
+     * sessions. Other named arguments go to the Client
      * constructor, for example `maskNumbers: false`. Waits (retries, connector checks) do not sleep
      * unless you pass `sleeper`.
      *
      * @param mixed ...$clientOptions
      */
-    public function client(?string $role = null, mixed ...$clientOptions): Client
+    public function client(?string $role = null, ?string $asUser = null, mixed ...$clientOptions): Client
     {
         if (isset($clientOptions['httpClient'])) {
             throw new InvalidRequestError('FakeApi::client() wires the fake as the HTTP client: do not pass httpClient');
@@ -186,7 +191,24 @@ final class FakeApi
             throw new InvalidRequestError('role: "admin" or "user"');
         }
         $r = $role !== null ? (self::ROLES[$role] ?? $role) : $this->role;
-        $email = sprintf('%s.%d@example.com', $r === 'reseller_admin' ? 'admin' : 'user', count($this->logins) + 1);
+        if ($asUser !== null) {
+            if ($r !== 'frontline_user') {
+                throw new InvalidRequestError('asUser needs role: "user"');
+            }
+            $found = null;
+            foreach ($this->users as $u) {
+                if ($u['id'] === $asUser || $u['email'] === $asUser) {
+                    $found = $u;
+                    break;
+                }
+            }
+            if ($found === null) {
+                throw new InvalidRequestError('asUser: the user id or email of a person seedCustomer created');
+            }
+            $email = $found['email'];
+        } else {
+            $email = sprintf('%s.%d@example.com', $r === 'reseller_admin' ? 'admin' : 'user', count($this->logins) + 1);
+        }
         $this->logins[$email] = $r;
         $clientOptions += ['sleeper' => static function (float $seconds): void {
         }];
@@ -314,16 +336,26 @@ final class FakeApi
      * (the request may have left); reused_timeout is errno 28 with connect time 0 but a request size and a
      * pretransfer time (an open connection: the request left); undecodable is a RequestException with
      * errno 61 (the answer could not be decoded).
+     *
+     * `$signIn`: the next sign-in answers "mfa_required" (MfaRequiredError), "password_expired"
+     * (PasswordExpiredError) or "invalid_credentials" (AuthError, 401).
      */
-    public function failNext(?int $status = null, ?string $network = null, ?string $method = null, ?string $path = null, ?float $retryAfter = null, bool $afterProcessing = false): void
+    public function failNext(?int $status = null, ?string $network = null, ?string $method = null, ?string $path = null, ?float $retryAfter = null, bool $afterProcessing = false, ?string $signIn = null): void
     {
-        if (($status === null) === ($network === null)) {
-            throw new \InvalidArgumentException('failNext: give status or network');
+        if (($status !== null) + ($network !== null) + ($signIn !== null) !== 1) {
+            throw new \InvalidArgumentException('failNext: give one of status, network or signIn');
+        }
+        if ($signIn !== null) {
+            if (!in_array($signIn, self::SIGN_IN_OUTCOMES, true)) {
+                throw new \InvalidArgumentException('signIn: one of ' . implode(', ', self::SIGN_IN_OUTCOMES));
+            }
+            $method = 'POST';
+            $path = '/auth/login';
         }
         if ($network !== null && !in_array($network, self::NETWORK_FAILURES, true)) {
             throw new \InvalidArgumentException('network: one of ' . implode(', ', self::NETWORK_FAILURES));
         }
-        $this->nextFailures[] = ['status' => $status, 'network' => $network, 'method' => $method,
+        $this->nextFailures[] = ['status' => $status, 'network' => $network, 'sign_in' => $signIn, 'method' => $method,
             'path' => $path !== null ? '#^' . $path . '$#' : null, 'retry_after' => $retryAfter, 'after' => $afterProcessing];
     }
 
@@ -337,6 +369,29 @@ final class FakeApi
     public function rateLimit(int $count = 1, float $retryAfter = 1): void
     {
         $this->limited = [$count, $retryAfter];
+    }
+
+    /**
+     * Settle connectors that are waiting ("connecting"): the one with this id, or every waiting one at this
+     * location. `$outcome`: "active", "connected" or "error". Returns how many were settled.
+     */
+    public function settleConnector(string $connectorOrLocation, string $outcome = 'active'): int
+    {
+        if (!in_array($outcome, ['active', 'connected', 'error'], true)) {
+            throw new \InvalidArgumentException('outcome: "active", "connected" or "error"');
+        }
+        $n = 0;
+        foreach ($this->connectors as &$c) {
+            if (($c['id'] === $connectorOrLocation || $c['location_id'] === $connectorOrLocation) && $c['status'] === 'connecting') {
+                $c['status'] = $outcome;
+                $c['_outcome'] = $outcome;
+                if ($outcome === 'error') {
+                    $c['state_reason'] = 'invalid_permissions';
+                }
+                $n++;
+            }
+        }
+        return $n;
     }
 
     /** Every access token stops working, as when they expire: the next call renews its token. */
@@ -410,6 +465,7 @@ final class FakeApi
     {
         $outcome = $this->connectorOutcome;
         $this->connectorOutcome = 'active';
+        $seededPeople = [];
         try {
             $acc = $this->client('admin')->accounts;
             $teamSpec = static fn (int $i): TeamSpec => new TeamSpec(
@@ -441,10 +497,12 @@ final class FakeApi
                         $email = sprintf('base.user%d%d@example.com', $i + 1, $j);
                         $m = $acc->addBaseUser($cust, new PersonSpec($email, 'Base', sprintf('User %d%d', $i + 1, $j)), $t, sprintf('2%02d%d', $i + 1, $j), invite: false);
                         $baseUsers[$email] = $m->userId;
+                        $seededPeople[] = new SeededPerson($m->userId, $email, 'base_user', [$t->locationId], [sprintf('2%02d%d', $i + 1, $j)]);
                     }
                 }
                 $mgr = $acc->addBaseManager($cust, new PersonSpec('dana.cho@example.com', 'Dana', 'Cho'), $cust->teams, line: '2001', invite: false);
                 $managers['dana.cho@example.com'] = $mgr->userId;
+                $seededPeople[] = new SeededPerson($mgr->userId, 'dana.cho@example.com', 'base_manager', array_map(static fn ($t) => $t->locationId, $cust->teams), ['2001']);
             }
             $this->visibleLocations = [];
             foreach (array_merge($cust->management !== null ? [$cust->management] : [], $cust->teams) as $t) {
@@ -456,18 +514,21 @@ final class FakeApi
             $this->connectorOutcome = $outcome;
         }
         $this->resetLog();
-        return new SeededCustomer($cust, $baseUsers, $managers);
+        return new SeededCustomer($cust, $baseUsers, $managers, $seededPeople);
     }
 
     /**
      * Add `$n` fictional calls (today, or on `$day`: "YYYY-MM-DD" or a DateTimeInterface, at noon in
      * the default time zone) for user logins to read, each with a detail record, an open task and,
-     * for every other call, an "Upset Customer" alert. Callers use 555-01xx numbers. Returns the call
-     * ids, newest first.
+     * for every other call, an "Upset Customer" alert. Callers use 555-01xx numbers; each call reaches a
+     * seeded Base User's line at that location in turn (so a person signed in with `asUser` sees their own).
+     * `$recording`: each call has a recording link (an example.com https address that expires in two hours).
+     * `$topics`: topic volumes and rising topics for `topics()` and the Insights Hub dashboard. Returns the
+     * call ids, newest first.
      *
      * @return list<string>
      */
-    public function seedCalls(int $n = 3, ?string $locationId = null, \DateTimeInterface|string|null $day = null, bool $alerts = true, bool $tasks = true): array
+    public function seedCalls(int $n = 3, ?string $locationId = null, \DateTimeInterface|string|null $day = null, bool $alerts = true, bool $tasks = true, bool $recording = false, bool $topics = false): array
     {
         $names = ['Morgan Diaz', 'Riley Park', 'Avery Lane', 'Jamie Fox', 'Quinn Hale'];
         $lid = $locationId ?? ($this->visibleLocations !== [] ? $this->visibleLocations[count($this->visibleLocations) - 1]['id'] : Client::uuid4());
@@ -481,6 +542,21 @@ final class FakeApi
             $zone = $day instanceof \DateTimeInterface ? $day->getTimezone() : new \DateTimeZone(date_default_timezone_get());
             $base = new \DateTimeImmutable($date . ' 12:00:00', $zone);
         }
+        $lines = [];
+        foreach ($this->users as $u) {
+            $at = $u['_products'][$lid] ?? [];
+            if (in_array($lid, $u['_locations'], true) && $at === ['after-call-copilot']) {
+                foreach ($this->mappings[$u['id']] ?? [] as $m) {
+                    if (($this->connectors[$m['connector_id']]['location_id'] ?? null) === $lid) {
+                        foreach ($m['monitored_numbers'] as $num) {
+                            $lines[] = $num;
+                        }
+                    }
+                }
+            }
+        }
+        $lines = $lines !== [] ? $lines : ['2101'];
+        $expires = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->modify('+2 hours')->format('Y-m-d\TH:i:s\Z');
         $ids = [];
         $newCalls = $newTasks = $newAlerts = [];
         for ($i = 0; $i < $n; $i++) {
@@ -488,7 +564,7 @@ final class FakeApi
             $when = $base->modify("-{$i} minutes")->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
             $row = ['id' => $cid, 'call_date' => $when, 'call_type' => 'inbound', 'status' => 'completed', 'duration' => 120 + $i,
                 'caller_name' => $names[$i % count($names)], 'caller_number' => sprintf('+1555555%04d', 100 + $i % 100),
-                'callee_name' => 'Riverbend front desk', 'callee_number' => '2101', 'location_id' => $lid,
+                'callee_name' => 'Riverbend front desk', 'callee_number' => $lines[$i % count($lines)], 'location_id' => $lid,
                 'summary' => 'The caller asked about a service appointment.', 'sentiment' => 'neutral',
                 'sentiment_score' => 0, 'task_count' => $tasks ? 1 : 0];
             $newCalls[] = $row;
@@ -497,6 +573,10 @@ final class FakeApi
                     'sentiment' => ['overall' => 'neutral'], 'topics' => [['name' => 'Service']]],
                 'tasks' => $tasks ? [['id' => Client::uuid4(), 'title' => 'Call back', 'status' => 'pending', 'due_date' => null]] : [],
             ];
+            if ($recording) {
+                $this->callDetails[$cid]['vcon'] = ['recording_url' => "https://media.example.com/recordings/$cid.wav?sig=example",
+                    'recording_url_expires_at' => $expires, 'recording_mime_type' => 'audio/wav'];
+            }
             if ($tasks) {
                 $newTasks[] = ['id' => Client::uuid4(), 'title' => 'Call back', 'status' => 'pending', 'due_date' => null, 'call_id' => $cid, 'location_id' => $lid];
             }
@@ -508,6 +588,17 @@ final class FakeApi
             $ids[] = $cid;
         }
         $this->callRows = [...$newCalls, ...$this->callRows]; // newest first, as the API lists them
+        if ($topics) {
+            $total = count($this->callRows);
+            $this->insights = [
+                'stats' => ['total_calls' => $total, 'answered_calls' => $total, 'unanswered_calls' => 0],
+                'topic_call_volumes' => [['name' => 'Service', 'slug' => 'service', 'call_count' => $n], ['name' => 'Billing', 'slug' => 'billing', 'call_count' => max(1, intdiv($n, 2))]],
+                'trending_topics' => [
+                    ['name' => 'Service', 'slug' => 'service', 'call_count' => $n, 'previous_call_count' => 1, 'percentage_change' => 100, 'trend_data' => []],
+                    ['name' => 'Hours', 'slug' => 'hours', 'call_count' => 1, 'previous_call_count' => 2, 'percentage_change' => -50, 'trend_data' => []],
+                ],
+            ];
+        }
         $this->taskRows = [...$newTasks, ...$this->taskRows];
         $this->alertRows = [...$newAlerts, ...$this->alertRows];
         return $ids;
@@ -517,63 +608,82 @@ final class FakeApi
 
     private function dispatch(RequestInterface $req): Response
     {
-        if ($this->down) {
-            throw new ConnectException('cURL error 6: could not resolve host (the fake network is down)', $req, null, ['errno' => 6, 'connect_time' => 0.0, 'pretransfer_time' => 0.0, 'request_size' => 0]);
-        }
-        [$count, $retryAfter] = $this->limited;
-        if ($count > 0) {
-            $this->limited = [$count - 1, $retryAfter];
-            return $this->json(429, ['error' => ['code' => 'RATE_LIMITED', 'message' => 'Too many requests']], ['Retry-After' => (string) $retryAfter]);
-        }
         $method = $req->getMethod();
         $full = $req->getUri()->getPath();
         $path = str_starts_with($full, '/api/v1') ? substr($full, strlen('/api/v1')) : $full;
-        $failure = $this->takeFailure($method, $path);
-        if ($failure !== null && $failure['network'] === 'connect') {
-            return $this->failureResponse($failure, $req); // never left: nothing happens on the server
-        }
         $raw = (string) $req->getBody();
         $body = null;
+        $badJson = false;
         if ($raw !== '') {
             try {
                 $body = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
             } catch (\JsonException) {
-                return $this->error(400, 'VALIDATION_ERROR', 'The body is not JSON');
+                $badJson = true;
             }
         }
         $query = self::parseQuery($req->getUri()->getQuery());
         $opId = $this->operation($method, $path);
+        $auth = $path === '/auth/login' || $path === '/auth/refresh';
+        $rec = null;
+        if ($auth) {
+            // every sign-in and renewal attempt is logged, whatever answers it
+            if ($path === '/auth/login') {
+                $who = is_array($body) ? ($body['email'] ?? null) : null;
+            } else {
+                $tok = is_array($body) ? ($body['refresh_token'] ?? null) : null;
+                $who = is_string($tok) ? (($this->refresh[$tok][1] ?? null) ?? ($this->usedRefresh[$tok] ?? null)) : null;
+            }
+            $this->authLog[] = [$path === '/auth/login' ? 'login' : 'refresh', (string) ($who ?? 'None')];
+        } elseif ($path !== '/auth/logout') {
+            $rec = new FakeRequest($method, $path, $query, is_array($body) ? Secrets::mask($body) : $body, $opId);
+            $this->requests[] = $rec;
+        }
+        if ($this->down) {
+            return $this->failureResponse(['network' => 'connect', 'status' => null, 'sign_in' => null, 'retry_after' => null], $req, $rec);
+        }
+        [$count, $retryAfter] = $this->limited;
+        if ($count > 0) {
+            $this->limited = [$count - 1, $retryAfter];
+            return $this->done($rec, $this->json(429, ['error' => ['code' => 'RATE_LIMITED', 'message' => 'Too many requests']], ['Retry-After' => (string) $retryAfter]));
+        }
+        $failure = $this->takeFailure($method, $path);
+        if ($failure !== null && $failure['network'] === 'connect') {
+            return $this->failureResponse($failure, $req, $rec); // never left: nothing happens on the server
+        }
+        if ($badJson) {
+            return $this->done($rec, $this->error(400, 'VALIDATION_ERROR', 'The body is not JSON'));
+        }
         if ($this->strict) {
             $refused = $this->checkStrict($opId, $method, $path, $query, $body);
             if ($refused !== null) {
-                return $refused;
+                return $this->done($rec, $refused);
             }
         } elseif ($opId === null) {
-            return $this->error(501, 'NOT_IMPLEMENTED', "$method $path is not served by this fake");
+            return $this->done($rec, $this->error(501, 'NOT_IMPLEMENTED', "$method $path is not served by this fake"));
         }
         if ($path === '/auth/login') {
             if ($failure !== null) {
-                return $this->failureResponse($failure, $req);
+                return $this->failureResponse($failure, $req, null);
             }
             $email = (string) (is_array($body) ? ($body['email'] ?? '') : '');
             $role = $this->logins[$email] ?? $this->role;
-            $this->authLog[] = ['login', $email];
             return $this->json(200, $this->issue($role, $email));
         }
         if ($path === '/auth/refresh') {
             if ($failure !== null && $failure['network'] === null && (!$failure['after'] || (int) $failure['status'] === 429)) {
-                return $this->failureResponse($failure, $req); // answered before the token was used (a 429 always)
+                return $this->failureResponse($failure, $req, null); // answered before the token was used (a 429 always)
             }
-            $owner = $this->useRefresh(is_array($body) ? ($body['refresh_token'] ?? null) : null);
-            $issued = null;
-            if ($owner !== null) {
-                $this->authLog[] = ['refresh', $owner[1]];
-                $issued = $this->issue($owner[0], $owner[1]);
+            $tok = is_array($body) ? ($body['refresh_token'] ?? null) : null;
+            $reused = is_string($tok) && isset($this->usedRefresh[$tok]);
+            $owner = $this->useRefresh($tok);
+            if ($reused) {
+                $this->authLog[count($this->authLog) - 1] = ['refresh_reused', $this->usedRefresh[$tok]]; // every session of that login ended
             }
+            $issued = $owner !== null ? $this->issue($owner[0], $owner[1]) : null;
             if ($failure !== null) {
-                return $this->failureResponse($failure, $req); // the token is used already (a network failure after sending, or afterProcessing)
+                return $this->failureResponse($failure, $req, null); // the token is used already (a network failure after sending, or afterProcessing)
             }
-            if ($owner === null) {
+            if ($issued === null) {
                 return $this->error(401, 'UNAUTHORIZED', 'Invalid refresh token');
             }
             return $this->json(200, $issued);
@@ -583,21 +693,20 @@ final class FakeApi
         }
         $token = str_replace('Bearer ', '', $req->getHeaderLine('Authorization'));
         if (!isset($this->access[$token])) {
-            return $this->error(401, 'UNAUTHORIZED', 'The access token is not valid');
+            return $this->done($rec, $this->error(401, 'UNAUTHORIZED', 'The access token is not valid'));
         }
-        $this->requestRole = $this->access[$token][0];
-        $this->requests[] = new FakeRequest($method, $path, $query, is_array($body) ? Secrets::mask($body) : $body, $opId);
+        [$this->requestRole, $this->requestEmail] = $this->access[$token];
         $failAfter = false;
         if ($failure !== null && $failure['network'] === null && $failure['after'] && (int) $failure['status'] !== 429) {
             $failAfter = true; // processed first, then the gateway fails (afterProcessing)
         } elseif ($failure !== null) {
-            return $this->failureResponse($failure, $req); // before the platform acts
+            return $this->failureResponse($failure, $req, $rec); // before the platform acts
         }
         if ($method !== 'GET' && $this->fail !== null) {
             [$left, $status] = $this->fail;
             if ($left === 0) {
                 $this->fail = null;
-                return $this->error($status, 'FAKE_FAILURE', 'Failed on purpose by FakeApi::failWrite');
+                return $this->done($rec, $this->error($status, 'FAKE_FAILURE', 'Failed on purpose by FakeApi::failWrite'));
             }
             $this->fail = [$left - 1, $status];
         }
@@ -606,19 +715,27 @@ final class FakeApi
                 try {
                     $out = $fn($req, $body, $query, ...array_slice($mm, 1));
                 } catch (\OutOfBoundsException) {
-                    return $this->error(404, 'NOT_FOUND', 'Not found');
+                    return $this->done($rec, $this->error(404, 'NOT_FOUND', 'Not found'));
                 }
                 if ($failAfter) {
-                    return $this->failureResponse($failure, $req);
+                    return $this->failureResponse($failure, $req, $rec);
                 }
                 if ($out instanceof Response) {
-                    return $out;
+                    return $this->done($rec, $out);
                 }
                 [$status, $payload] = $out;
-                return $payload !== null ? $this->json($status, $payload) : new Response($status);
+                return $this->done($rec, $payload !== null ? $this->json($status, $payload) : new Response($status));
             }
         }
-        return $this->error(501, 'NOT_IMPLEMENTED', ($opId ?? $path) . ' is published but this fake does not serve it yet');
+        return $this->done($rec, $this->error(501, 'NOT_IMPLEMENTED', ($opId ?? $path) . ' is published but this fake does not serve it yet'));
+    }
+
+    private function done(?FakeRequest $rec, Response $res): Response
+    {
+        if ($rec !== null) {
+            $rec->answer = $res->getStatusCode();
+        }
+        return $res;
     }
 
     /** @return array<string,string> */
@@ -831,9 +948,7 @@ final class FakeApi
             return $owner;
         }
         if (isset($this->usedRefresh[$token])) {
-            $email = $this->usedRefresh[$token];
-            $this->authLog[] = ['refresh_reused', $email];
-            $this->endSessions($email);
+            $this->endSessions($this->usedRefresh[$token]);
         }
         return null;
     }
@@ -851,11 +966,15 @@ final class FakeApi
     }
 
     /** @param array<string,mixed> $f */
-    private function failureResponse(array $f, RequestInterface $req): Response
+    private function failureResponse(array $f, RequestInterface $req, ?FakeRequest $rec): Response
     {
-        switch ($f['network']) {
+        $net = $f['network'] ?? null;
+        if ($net !== null && $rec !== null) {
+            $rec->answer = 'network:' . $net;
+        }
+        switch ($net) {
             case 'connect':
-                throw new ConnectException('cURL error 7: connection refused (FakeApi::failNext)', $req, null, ['errno' => 7, 'connect_time' => 0.0, 'pretransfer_time' => 0.0, 'request_size' => 0]);
+                throw new ConnectException('cURL error 7: connection refused (FakeApi)', $req, null, ['errno' => 7, 'connect_time' => 0.0, 'pretransfer_time' => 0.0, 'request_size' => 0]);
             case 'read_timeout':
                 throw new ConnectException('cURL error 28: operation timed out (FakeApi::failNext)', $req, null, ['errno' => 28, 'connect_time' => 0.01, 'pretransfer_time' => 0.02, 'request_size' => 90]);
             case 'reused_timeout':
@@ -865,8 +984,18 @@ final class FakeApi
             case 'undecodable':
                 throw new RequestException('cURL error 61: unrecognized content encoding (FakeApi::failNext)', $req, null, null, ['errno' => 61, 'request_size' => 90, 'pretransfer_time' => 0.02]);
         }
+        $signIn = $f['sign_in'] ?? null;
+        if ($signIn === 'mfa_required') {
+            return $this->done($rec, $this->json(200, ['status' => 'mfa_required']));
+        }
+        if ($signIn === 'password_expired') {
+            return $this->done($rec, $this->json(200, $this->issue($this->role, 'expired@example.com') + ['password_expired' => true]));
+        }
+        if ($signIn === 'invalid_credentials') {
+            return $this->done($rec, $this->error(401, 'UNAUTHORIZED', 'Invalid email or password'));
+        }
         $headers = $f['retry_after'] !== null ? ['Retry-After' => (string) $f['retry_after']] : [];
-        return $this->json((int) $f['status'], ['error' => ['code' => 'FAKE_FAILURE', 'message' => 'Failed on purpose by FakeApi::failNext', 'request_id' => 'req-fake']], $headers);
+        return $this->done($rec, $this->json((int) $f['status'], ['error' => ['code' => 'FAKE_FAILURE', 'message' => 'Failed on purpose by FakeApi::failNext', 'request_id' => 'req-fake']], $headers));
     }
 
     // ================================================================== response helpers
@@ -986,6 +1115,18 @@ final class FakeApi
 
         $this->route('GET', '/me', function () use ($api) {
             $role = $api->requestRole;
+            $viewer = $api->viewer();
+            if ($viewer !== null) {
+                $products = [];
+                foreach ($viewer['_products'] as $p) {
+                    $products = array_merge($products, $p);
+                }
+                $products = array_values(array_unique($products));
+                sort($products);
+                return [200, ['data' => ['id' => $viewer['id'], 'role' => $role, 'email' => $viewer['email'], 'first_name' => $viewer['first_name'] ?? null,
+                    'last_name' => $viewer['last_name'] ?? null, 'company_id' => $viewer['company_id'], 'location_ids' => $viewer['_locations'],
+                    'enabled_products' => $products, 'user_type' => 'company_user']]];
+            }
             return [200, ['data' => $api->meExtra + ['id' => Client::uuid4(), 'role' => $role, 'reseller_id' => $role !== 'frontline_user' ? self::RESELLER : null,
                 'user_type' => $role !== 'frontline_user' ? 'reseller_user' : 'company_user', 'unexpected_field' => 'redacted']]];
         });
@@ -1155,22 +1296,20 @@ final class FakeApi
             return [200, self::page($rows)];
         });
         $this->route('POST', '/locations/([^/]+)/connectors', function ($req, $body, $q, $lid) use ($api) {
-            if ($api->strict && !in_array($body['type'], array_column(self::CONNECTOR_TYPES, 'key'), true)) { // enum checks belong to strict mode
-                return [422, ['error' => ['code' => 'VALIDATION_ERROR', 'message' => 'unknown connector type']]];
-            }
             $cid = Client::uuid4();
             $api->secretsSent[] = $body['config'];
             $public = array_filter($body['config'], static fn ($k) => !self::isSecret((string) $k), ARRAY_FILTER_USE_KEY);
             $api->connectors[$cid] = ['id' => $cid, 'location_id' => $lid, 'name' => $body['name'], 'type' => $body['type'], 'status' => 'connecting',
-                '_polls' => 0, 'config' => $public + ['unexpected_field' => 'redacted']];
+                '_polls' => 0, '_outcome' => $api->connectorOutcome, 'config' => $public + ['unexpected_field' => 'redacted']];
             return [202, ['data' => $api->connectors[$cid]]];
         });
         $this->route('GET', '/locations/([^/]+)/connectors/([^/]+)', function ($req, $body, $q, $lid, $cid) use ($api, $notFound) {
             isset($api->connectors[$cid]) || $notFound();
             $c = &$api->connectors[$cid];
             $c['_polls']++;
-            if ($c['status'] === 'connecting' && $c['_polls'] >= 2 && !in_array($api->connectorOutcome, ['stuck', 'connecting'], true)) {
-                $c['status'] = $api->connectorOutcome;
+            $outcome = $c['_outcome'] ?? $api->connectorOutcome; // fixed when the connection attempt began
+            if ($c['status'] === 'connecting' && $c['_polls'] >= 2 && !in_array($outcome, ['stuck', 'connecting'], true)) {
+                $c['status'] = $outcome;
                 if ($c['status'] === 'error') {
                     $c['state_reason'] = 'invalid_permissions';
                     $c['status_message'] = 'The key was refused.';
@@ -1207,6 +1346,7 @@ final class FakeApi
             isset($api->connectors[$cid]) || $notFound();
             $api->connectors[$cid]['status'] = 'connecting';
             $api->connectors[$cid]['_polls'] = 0;
+            $api->connectors[$cid]['_outcome'] = $api->connectorOutcome; // a new attempt
             return [202, ['data' => $api->connectors[$cid]]];
         });
 
@@ -1260,6 +1400,7 @@ final class FakeApi
             }
             $uid = Client::uuid4();
             $api->users[$uid] = ['id' => $uid, 'company_id' => $cid, 'email' => $body['email'], 'role' => $body['role'], 'status' => 'invited',
+                'first_name' => $body['first_name'] ?? null, 'last_name' => $body['last_name'] ?? null,
                 '_locations' => array_values($body['location_ids'] ?? []), '_products' => [], 'invited_at' => null];
             if (!empty($body['send_invitation'])) {
                 $api->invitations[] = $uid;
@@ -1362,18 +1503,30 @@ final class FakeApi
         });
 
         // conversation data (a user login; an administrator login gets empty lists, as on the API)
-        $this->route('GET', '/locations', fn () => [200, self::page($api->visibleLocations, 'location')]);
+        $this->route('GET', '/locations', function () use ($api) {
+            $viewer = $api->viewer();
+            if ($viewer !== null) {
+                $rows = [];
+                foreach ($viewer['_locations'] as $lid) {
+                    if (isset($api->locations[$lid])) {
+                        $rows[] = ['id' => $lid, 'location_name' => $api->locations[$lid]['location_name']];
+                    }
+                }
+                return [200, self::page($rows, 'location')];
+            }
+            return [200, self::page($api->visibleLocations, 'location')];
+        });
         $this->route('GET', '/calls', function ($req, $body, $q) use ($api, $isAdmin) {
             if ($isAdmin()) {
                 return $api->paged($q, [], 'calls', ['total_calls' => 0, 'missed_calls' => 0]);
             }
             $lids = isset($q['location_id']) ? explode(',', $q['location_id']) : null;
             $term = $q['search'] ?? null;
-            $rows = array_values(array_filter($api->callRows, static fn ($r) => (!$lids || in_array($r['location_id'] ?? null, $lids, true))
+            $rows = array_values(array_filter($api->callRows, static fn ($r) => $api->inScope($r) && (!$lids || in_array($r['location_id'] ?? null, $lids, true))
                 && (!$term || str_contains(($r['caller_number'] ?? '') . ($r['summary'] ?? ''), $term))));
             return $api->paged($q, $rows, 'calls', ['total_calls' => count($rows), 'missed_calls' => 0]);
         });
-        $this->route('GET', '/calls/([^/]+)', fn ($req, $body, $q, $cid) => isset($api->callDetails[$cid]) ? [200, ['data' => $api->callDetails[$cid]]]
+        $this->route('GET', '/calls/([^/]+)', fn ($req, $body, $q, $cid) => isset($api->callDetails[$cid]) && $api->inScope($api->callDetails[$cid]) ? [200, ['data' => $api->callDetails[$cid]]]
             : [404, ['error' => ['code' => 'NOT_FOUND', 'message' => 'not found']]]);
         $this->route('GET', '/calls/([^/]+)/transcript', fn () => [200, ['data' => ['transcript' => [['time' => 0.0, 'speaker' => 'Speaker 1', 'name' => 'Sam', 'text' => 'Hello']]]]]);
         $this->route('GET', '/alerts', function ($req, $body, $q) use ($api, $isAdmin) {
@@ -1384,6 +1537,9 @@ final class FakeApi
             $term = strtolower($q['search'] ?? '');
             $rows = [];
             foreach ($api->alertRows as $a) {
+                if (!$api->alertInScope($a)) {
+                    continue;
+                }
                 $hit = $term === '' || $a['id'] === $term;
                 foreach (['caller_name', 'caller_number', 'callee_name', 'callee_number', 'summary'] as $f) {
                     $hit = $hit || str_contains(strtolower((string) ($a[$f] ?? '')), $term);
@@ -1399,9 +1555,77 @@ final class FakeApi
                 return [200, ['data' => [], 'meta' => ['has_more' => false, 'next_cursor' => null]]];
             }
             $open = ($q['status'] ?? null) === 'open';
-            $rows = array_values(array_filter($api->taskRows, static fn ($t) => !$open || in_array($t['status'], ['pending', 'in_progress', 'overdue'], true)));
+            $rows = array_values(array_filter($api->taskRows, static fn ($t) => (!$open || in_array($t['status'], ['pending', 'in_progress', 'overdue'], true))
+                && $api->inScope($api->callDetails[$t['call_id'] ?? ''] ?? ['location_id' => $t['location_id'] ?? null])));
             return [200, ['data' => $rows, 'meta' => ['has_more' => false, 'next_cursor' => null]]];
         });
-        $this->route('GET', '/insights/dashboard', fn () => [200, ['data' => $api->insights]]);
+        $this->route('GET', '/insights/dashboard', function () use ($api) {
+            $viewer = $api->viewer();
+            if ($viewer !== null) {
+                $has = false;
+                foreach ($viewer['_products'] as $p) {
+                    $has = $has || in_array('insights-hub', $p, true);
+                }
+                if (!$has) {
+                    return [403, ['error' => ['code' => 'FORBIDDEN', 'message' => 'Insights Hub access is needed']]];
+                }
+            }
+            return [200, ['data' => $api->insights]];
+        });
+    }
+
+    /** The seeded person this request signed in as (`client(asUser:)`), or null for a generic login. @return array<string,mixed>|null */
+    private function viewer(): ?array
+    {
+        if ($this->requestRole !== 'frontline_user' || $this->requestEmail === null) {
+            return null;
+        }
+        foreach ($this->users as $u) {
+            if ($u['email'] === $this->requestEmail) {
+                return $u;
+            }
+        }
+        return null;
+    }
+
+    /** Locations where the person is in an alert group (a manager of that team). @return list<string> */
+    private function alertLocations(array $viewer): array
+    {
+        $out = [];
+        foreach ($this->groups as $g) {
+            if (in_array($g['group_name'], ['Customer Threats', 'Upset Customers', 'Low Sentiment Calls'], true) && in_array($viewer['id'], $g['members'] ?? [], true)) {
+                $out[] = $g['location_id'];
+            }
+        }
+        return $out;
+    }
+
+    /** What the platform shows a person: a manager their teams' calls, a Base User their own lines' calls. @param array<string,mixed> $row */
+    private function inScope(array $row): bool
+    {
+        $viewer = $this->viewer();
+        if ($viewer === null) {
+            return true;
+        }
+        if (in_array($row['location_id'] ?? null, $this->alertLocations($viewer), true)) {
+            return true;
+        }
+        $lines = [];
+        foreach ($this->mappings[$viewer['id']] ?? [] as $m) {
+            $lines = array_merge($lines, $m['monitored_numbers']);
+        }
+        return (in_array($row['callee_number'] ?? null, $lines, true) || in_array($row['caller_number'] ?? null, $lines, true))
+            && in_array($row['location_id'] ?? null, $viewer['_locations'], true);
+    }
+
+    /** @param array<string,mixed> $alert */
+    private function alertInScope(array $alert): bool
+    {
+        $viewer = $this->viewer();
+        if ($viewer === null) {
+            return true;
+        }
+        $call = $this->callDetails[$alert['call_id'] ?? ''] ?? [];
+        return in_array($call['location_id'] ?? null, $this->alertLocations($viewer), true);
     }
 }

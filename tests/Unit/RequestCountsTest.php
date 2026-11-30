@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace IntelligenceCloud\Tests\Unit;
 
+use IntelligenceCloud\Accounts\AlertSetting;
+use IntelligenceCloud\Accounts\AlertSettings;
 use IntelligenceCloud\Accounts\ConnectorSpec;
 use IntelligenceCloud\Accounts\CustomerSpec;
 use IntelligenceCloud\Accounts\PersonSpec;
@@ -29,7 +31,8 @@ final class RequestCountsTest extends TestCase
         'create_customer, re-run' => [18, 18],
         'add_base_user' => [36, 90],
         'add_base_manager (every team)' => [32, 158],
-        'activate_alerts (Customer)' => [17, 107],
+        'activate_alerts (Customer)' => [15, 105],
+        'set_alerts (both phrase alerts, Customer)' => [8, 62],
         'activate_alerts (company id)' => [21, 120],
         'sync_lines (Customer)' => [11, 65],
         'sync_lines (company id)' => [19, 100],
@@ -88,12 +91,13 @@ final class RequestCountsTest extends TestCase
         $start = count($api->requests);
         $api->client(role: 'admin')->accounts->addBaseManager($seeded->customer, new PersonSpec('lee.park@example.com', 'Lee', 'Park'), $seeded->customer->teams, line: '2002');
         $out['add_base_manager (every team)'] = count($api->requests) - $start;
-        $start = count($api->requests);
-        $api->client(role: 'admin')->accounts->activateAlerts($seeded->customer);
-        $out['activate_alerts (Customer)'] = count($api->requests) - $start;
-
         $calls = [
+            // each on a freshly seeded customer: two Base Users per team, one manager, alert rules off
+            'activate_alerts (Customer)' => static fn ($a, $sc) => $a->activateAlerts($sc->customer),
             'activate_alerts (company id)' => static fn ($a, $sc) => $a->activateAlerts($sc->companyId()),
+            'set_alerts (both phrase alerts, Customer)' => static fn ($a, $sc) => $a->setAlerts($sc->customer, new AlertSettings(
+                customerThreat: new AlertSetting(phrases: ['example phrase one']),
+                upsetCustomer: new AlertSetting(phrases: ['example phrase two']))),
             'sync_lines (Customer)' => static fn ($a, $sc) => $a->syncLines($sc->customer),
             'sync_lines (company id)' => static fn ($a, $sc) => $a->syncLines($sc->companyId()),
             'license_report (Customer)' => static fn ($a, $sc) => $a->licenseReport($sc->customer),
@@ -115,6 +119,32 @@ final class RequestCountsTest extends TestCase
         $api->client(role: 'user')->conversations->brief($ids[0]);
         $out['brief'] = count($api->requests) - $start;
         return $out;
+    }
+
+    /** A ten-team customer end to end with a Customer object: create, nine addTeam, both phrase alerts, one manager per team, three Base Users per team, activate. */
+    private function tenTeamSetup(): int
+    {
+        $api = new FakeApi();
+        $acc = $api->client(role: 'admin')->accounts;
+        $cust = $acc->createCustomer(self::spec());
+        for ($i = 1; $i < 10; $i++) {
+            $acc->addTeam($cust, new TeamSpec('Riverbend - Team ' . ($i + 1), (100 + $i) . ' River Rd', 'Springfield', 'IL', 'US', '62701', 'service-providers'),
+                ConnectorSpec::netsapiens('https://pbx.example.com/ns-api/v2', 'riverbend' . ($i + 1) . '.example.com', 'example-key'));
+        }
+        $acc->setAlerts($cust, new AlertSettings(customerThreat: new AlertSetting(phrases: ['example phrase one']), upsetCustomer: new AlertSetting(phrases: ['example phrase two'])));
+        foreach ($cust->teams as $i => $t) {
+            $acc->addBaseManager($cust, new PersonSpec("manager$i@example.com", 'Team', "Manager $i"), [$t], line: sprintf('20%02d', $i), invite: false);
+            for ($j = 0; $j < 3; $j++) {
+                $acc->addBaseUser($cust, new PersonSpec("user$i$j@example.com", 'Base', "User $i$j"), $t, sprintf('3%02d%d', $i, $j), invite: false);
+            }
+        }
+        $acc->activateAlerts($cust);
+        return count($api->requests);
+    }
+
+    public function testTenTeamSetupTotal(): void
+    {
+        self::assertSame(2497, $this->tenTeamSetup()); // about 8.3 minutes at the published 5 requests a second
     }
 
     /** @return array<string,array{0:int,1:int}> */

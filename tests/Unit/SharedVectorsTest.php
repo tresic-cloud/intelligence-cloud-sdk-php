@@ -42,6 +42,21 @@ final class SharedVectorsTest extends TestCase
     public static function retryAfter(): array { return self::sets('retry_after_vectors', 'header'); }
     public static function afterCall(): array { return self::sets('after_call_parse_vectors', 'name'); }
     public static function strictness(): array { return self::sets('fake_strictness_vectors', 'name'); }
+    public static function lines(): array { return self::sets('line_vectors', 'value'); }
+
+    /** @param array<string,mixed> $v */
+    #[DataProvider('lines')]
+    public function testLine(array $v): void
+    {
+        $m = new \ReflectionMethod(\IntelligenceCloud\Accounts\Accounts::class, 'line');
+        if ($v['accepted']) {
+            self::assertSame($v['value'], $m->invoke(null, $v['value']));
+            return;
+        }
+        $this->expectException(\IntelligenceCloud\Exception\InvalidRequestError::class);
+        $m->invoke(null, $v['value']);
+    }
+
     public static function paths(): array
     {
         $out = [];

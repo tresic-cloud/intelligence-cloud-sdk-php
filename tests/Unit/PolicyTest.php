@@ -761,7 +761,7 @@ final class PolicyTest extends TestCase
         $all = array_values(array_diff(array_merge($public, $props), ['__construct', '__debugInfo', '__get', '__isset']));
         sort($all);
         $want = ['client', 'httpHandler', 'seedCustomer', 'seedCalls', 'connectorOutcome', 'failNext', 'failWrite', 'networkDown', 'rateLimit',
-            'expireAccessTokens', 'requests', 'writes', 'writesSince', 'count', 'resetLog', 'authLog', 'products', 'numbers', 'faNumbers', 'ihNumbers', 'groupMembers'];
+            'expireAccessTokens', 'settleConnector', 'requests', 'writes', 'writesSince', 'count', 'resetLog', 'authLog', 'products', 'numbers', 'faNumbers', 'ihNumbers', 'groupMembers'];
         sort($want);
         self::assertSame($want, $all);
     }

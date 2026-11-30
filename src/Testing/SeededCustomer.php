@@ -12,11 +12,13 @@ final class SeededCustomer
     /**
      * @param array<string,string> $baseUsers email => user id
      * @param array<string,string> $managers email => user id
+     * @param list<SeededPerson> $people everyone seeded, with license, teams and lines
      */
     public function __construct(
         public readonly Customer $customer,
         public readonly array $baseUsers = [],
         public readonly array $managers = [],
+        public readonly array $people = [],
     ) {
         $this->companyId = $customer->companyId;
     }

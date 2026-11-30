@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace IntelligenceCloud\Testing;
 
-/** One request the fake received (sign-in and token renewal are not logged; see `FakeApi::authLog()`). */
+/**
+ * One request the fake received, whatever answered it (sign-in and token renewal are in `FakeApi::$authLog`
+ * instead). Secret-named body values and URL paths are masked.
+ */
 final class FakeRequest
 {
     /**
@@ -18,6 +21,8 @@ final class FakeRequest
         public readonly array $query,
         public readonly mixed $body,
         public readonly ?string $operation,
+        /** The HTTP status it got, or "network:connect" | "network:read_timeout" | ... */
+        public int|string|null $answer = null,
     ) {
     }
 }

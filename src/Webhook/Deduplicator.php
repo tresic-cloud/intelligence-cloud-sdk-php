@@ -18,7 +18,7 @@ use IntelligenceCloud\Exception\InvalidRequestError;
  *
  * `seen` only checks; it records nothing, so a delivery whose storage failed is processed again when
  * the sender retries. A delivery's identity is its event type, location and call (or alert) id AND its
- * content (a SHA-256 of the canonical JSON; the payload carries no per-delivery version). A later
+ * content (a hash of the canonical JSON; the payload carries no per-delivery version). A later
  * delivery for the same call with changed content is not seen: upsert it.
  *
  * Takes an event object, a parsed body (array) or the raw request body; a string that is not JSON is
@@ -65,6 +65,16 @@ final class Deduplicator
     public static function upsertKey(AfterCallEvent|FirstAlertEvent|string|array $event): string
     {
         return Webhooks::upsertKey($event);
+    }
+
+    /**
+     * True when `$event` is older than what you stored for the same key: see Webhooks::isOlder().
+     *
+     * @param AfterCallEvent|FirstAlertEvent|string|array<string,mixed> $event
+     */
+    public static function isOlder(AfterCallEvent|FirstAlertEvent|string|array $event, mixed $stored): bool
+    {
+        return Webhooks::isOlder($event, $stored);
     }
 
     /** @param AfterCallEvent|FirstAlertEvent|UnknownEvent|string|array<string,mixed> $event */
