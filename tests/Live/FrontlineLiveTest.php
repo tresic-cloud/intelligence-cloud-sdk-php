@@ -223,9 +223,28 @@ final class FrontlineLiveTest extends LiveTestCase
         rsort($sorted);
         self::assertTrue($whens === $sorted, 'calls are newest first');
 
-        $first = $conv->brief($briefs[0]->id);
+        // open a call the list says has tasks or a summary, so the detail mapping is exercised
+        $chosen = $briefs[0];
+        $why = 'first';
+        foreach ($briefs as $b) {
+            if ($b->taskCount > 0) {
+                [$chosen, $why] = [$b, 'with tasks'];
+                break;
+            }
+        }
+        if ($why === 'first') {
+            foreach ($briefs as $b) {
+                if ($b->summary !== null && $b->summary !== '') {
+                    [$chosen, $why] = [$b, 'with summary'];
+                    break;
+                }
+            }
+        }
+        $steps['brief chosen'] = $why;
+        $first = $conv->brief($chosen->id);
         self::briefOk($first);
-        self::assertTrue($first->id === $briefs[0]->id, 'brief is the call asked for');
+        self::assertTrue($first->id === $chosen->id, 'brief is the call asked for');
+        self::assertTrue($why !== 'with tasks' || count($first->tasks) >= 1, 'a call the list says has tasks carries at least one task');
         $steps['brief'] = 'ran';
         $steps['brief key points'] = count($first->keyPoints);
         $steps['brief tasks'] = count($first->tasks);
@@ -296,9 +315,12 @@ final class FrontlineLiveTest extends LiveTestCase
 
         $steps['open tasks'] = count($tasks);
         $steps['team view'] = 'no teams';
-        if ($teams !== []) {
-            $view = $conv->teamView($teams[0], since: $ago(2));
-            self::assertTrue($view->team === $teams[0]->locationId, 'team view is the team asked for');
+        $own = array_slice(array_values(array_filter($teams, static fn ($t) => $t->kind === 'team')), 0, 5);
+        $tried = 0;
+        foreach ($own as $team) {
+            $tried++;
+            $view = $conv->teamView($team, since: $ago(2));
+            self::assertTrue($view->team === $team->locationId, 'team view is the team asked for');
             foreach ($view->counts as $v) {
                 self::assertTrue(is_int($v), 'team view counts are integers');
             }
@@ -308,7 +330,10 @@ final class FrontlineLiveTest extends LiveTestCase
             foreach ($view->alerts as $a) {
                 self::alertOk($a);
             }
-            $steps['team view'] = sprintf('ran, %d briefs, %d alerts', count($view->briefs), count($view->alerts));
+            $steps['team view'] = sprintf('ran, %d briefs, %d alerts, %d tried', count($view->briefs), count($view->alerts), $tried);
+            if ($view->briefs !== []) {
+                break;
+            }
         }
 
         try {
