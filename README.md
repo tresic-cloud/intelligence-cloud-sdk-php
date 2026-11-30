@@ -832,18 +832,17 @@ The published limits are **5 requests a second per user, bursts of 20, and 50,00
 | Helper | 1-team customer | 10-team customer |
 |---|---|---|
 | `createCustomer` (first run, one team) | 34 | 34 |
-| `addTeam` (the 2nd team; the 10th team) | n/a | 24; 24 |
+| `addTeam` (the 2nd team; the 10th team) | n/a | 23; 23 |
 | `createCustomer`, re-run | 18 | 18 |
 | `addBaseUser` (customer passed as a company id) | 36 | 90 |
-| `addBaseManager` (on every team) | 33 | 168 |
-| `activateAlerts` | 18 | 117 |
-| `activateAlerts` (customer passed as a company id) | 25 | 142 |
-| `syncLines` (dry run) | 12 | 57 |
-| `licenseReport` | 10 | 37 |
+| `addBaseManager` (on every team) | 32 | 158 |
+| `activateAlerts` (customer passed as an object; as a company id) | 17; 21 | 107; 120 |
+| `syncLines` (object; company id) | 11; 19 | 65; 100 |
+| `licenseReport` (object; company id) | 8; 16 | 35; 70 |
 | `calls` (one page) | 2 | 2 |
 | `brief` | 3 | 3 |
 
-A helper given a `Customer` object adds one request (the location list it checks the object against) and two per team whose group and rule ids it uses (live listings). The counts assume two Base Users per team and one manager, a connector that settles at its first check, and
+A helper given a `Customer` object instead of a company id saves requests: `licenseReport` takes 8 requests for 1 team and 35 for 10, against 16 and 70 with a company id. The object costs one request (the location list it is checked against) and two per team whose group and rule ids the helper uses (live listings), and a team read earlier in the same call is not read again. The counts assume two Base Users per team and one manager, a connector that settles at its first check, and
 the customer passed as an object to `addTeam`, `addBaseManager` and `activateAlerts` (a company id adds the
 layout read instead of the location-list read). **Each further 10
 seconds a new connector takes to settle adds one request per connector** (one status check). At 5 a second a

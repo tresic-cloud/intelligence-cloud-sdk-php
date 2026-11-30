@@ -24,18 +24,21 @@ final class RequestCountsTest extends TestCase
     /** helper => [1-team customer, 10-team customer] */
     private const EXPECTED = [
         'create_customer' => [34, 34],
-        'add_team (2nd team)' => [null, 24],
-        'add_team (10th team)' => [null, 24],
+        'add_team (2nd team)' => [null, 23],
+        'add_team (10th team)' => [null, 23],
         'create_customer, re-run' => [18, 18],
         'add_base_user' => [36, 90],
-        'add_base_manager (every team)' => [33, 168],
-        'activate_alerts' => [18, 117],
-        'activate_alerts (company id)' => [25, 142],
-        'sync_lines' => [12, 57],
-        'license_report' => [10, 37],
+        'add_base_manager (every team)' => [32, 158],
+        'activate_alerts (Customer)' => [17, 107],
+        'activate_alerts (company id)' => [21, 120],
+        'sync_lines (Customer)' => [11, 65],
+        'sync_lines (company id)' => [19, 100],
+        'license_report (Customer)' => [8, 35],
+        'license_report (company id)' => [16, 70],
         'calls (one page)' => [2, 2],
         'brief' => [3, 3],
     ];
+
 
     private static function spec(?string $companyId = null): CustomerSpec
     {
@@ -87,17 +90,22 @@ final class RequestCountsTest extends TestCase
         $out['add_base_manager (every team)'] = count($api->requests) - $start;
         $start = count($api->requests);
         $api->client(role: 'admin')->accounts->activateAlerts($seeded->customer);
-        $out['activate_alerts'] = count($api->requests) - $start;
+        $out['activate_alerts (Customer)'] = count($api->requests) - $start;
 
-        $start = count($api->requests);
-        $api->client(role: 'admin')->accounts->activateAlerts($seeded->companyId());
-        $out['activate_alerts (company id)'] = count($api->requests) - $start;
-        $start = count($api->requests);
-        $api->client(role: 'admin')->accounts->syncLines($seeded->customer, dryRun: true);
-        $out['sync_lines'] = count($api->requests) - $start;
-        $start = count($api->requests);
-        $api->client(role: 'admin')->accounts->licenseReport($seeded->customer);
-        $out['license_report'] = count($api->requests) - $start;
+        $calls = [
+            'activate_alerts (company id)' => static fn ($a, $sc) => $a->activateAlerts($sc->companyId()),
+            'sync_lines (Customer)' => static fn ($a, $sc) => $a->syncLines($sc->customer),
+            'sync_lines (company id)' => static fn ($a, $sc) => $a->syncLines($sc->companyId()),
+            'license_report (Customer)' => static fn ($a, $sc) => $a->licenseReport($sc->customer),
+            'license_report (company id)' => static fn ($a, $sc) => $a->licenseReport($sc->companyId()),
+        ];
+        foreach ($calls as $label => $call) {
+            $fresh = new FakeApi();
+            $sc = $fresh->seedCustomer(teams: $teams);
+            $start = count($fresh->requests);
+            $call($fresh->client(role: 'admin')->accounts, $sc);
+            $out[$label] = count($fresh->requests) - $start;
+        }
 
         $ids = $api->seedCalls(3);
         $start = count($api->requests);

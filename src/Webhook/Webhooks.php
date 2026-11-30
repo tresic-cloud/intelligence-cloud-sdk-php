@@ -193,7 +193,7 @@ final class Webhooks
             if (!$tree instanceof \stdClass) {
                 throw new WebhookPayloadError('The body is not a JSON object.');
             }
-            $assoc = json_decode($body, true, 64);
+            $assoc = json_decode($body, true, 65);
             return [is_array($assoc) ? $assoc : [], $tree];
         }
         if (!is_array($body) || array_is_list($body)) {
@@ -234,7 +234,7 @@ final class Webhooks
     }
 
     /**
-     * The identity of one exact delivery: event type, location, call (or alert) id, and a SHA-256 of the
+     * The identity of one exact delivery: event type, location, call (or alert) id, and a hash of the
      * canonical JSON of the parsed event (keys sorted, no whitespace, characters other than controls
      * unescaped: the same text Python's json.dumps(sort_keys=True, separators=(",", ":"),
      * ensure_ascii=False) gives). A re-delivery of the same content has the same key; a later delivery
@@ -268,7 +268,10 @@ final class Webhooks
         if ($ev instanceof UnknownEvent) {
             try {
                 return self::firstAlert($body, $tree);
-            } catch (WebhookPayloadError) {
+            } catch (WebhookPayloadError $e) {
+                if (array_key_exists('alert_id', $body)) {
+                    throw $e; // a body that carries an alert id is a First Alert event: a bad id is refused
+                }
                 return $ev;
             }
         }

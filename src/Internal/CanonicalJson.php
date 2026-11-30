@@ -31,7 +31,7 @@ final class CanonicalJson
     {
         self::refuseDuplicateKeys($raw);
         try {
-            return json_decode($raw, false, 64, JSON_THROW_ON_ERROR);
+            return json_decode($raw, false, 65, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
             throw new WebhookPayloadError('The body is not valid JSON (UTF-8, no lone surrogates, no NaN or Infinity).');
         }

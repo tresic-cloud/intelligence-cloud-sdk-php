@@ -121,8 +121,12 @@ final class Accounts
         throw new AccountError($run->step, ($run->snapshot)(), $e);
     }
 
+    /** A token unique to the helper call in progress: teams read under it count as live. */
+    private ?object $callToken = null;
+
     private function resolve(Customer|string $customer): CustomerDraft
     {
+        $this->callToken = new \stdClass();
         if ($customer instanceof Customer) {
             $d = self::draftOf($customer);
             $this->syncLive($d);
@@ -179,9 +183,13 @@ final class Accounts
      */
     private function live(TeamDraft $team, array $need = []): TeamDraft
     {
-        $fresh = $this->readTeam($team->locationId, $team->name, $team->kind);
-        $team->groups = $fresh->groups;
-        $team->rules = $fresh->rules;
+        if ($this->callToken === null || $team->readInCall !== $this->callToken) {
+            $fresh = new TeamDraft($team->locationId, $team->name, $team->kind);
+            $this->readGroupsRules($fresh);
+            $team->groups = $fresh->groups;
+            $team->rules = $fresh->rules;
+            $team->readInCall = $this->callToken;
+        }
         $missing = [];
         foreach ($need as $f) {
             if ($team->group($f) === null) {
@@ -621,8 +629,17 @@ final class Accounts
 
     private function readTeam(string $locationId, string $name, string $kind): TeamDraft
     {
-        $c = $this->c;
         $team = new TeamDraft($locationId, $name, $kind);
+        $this->readGroupsRules($team);
+        $this->readConnector($team);
+        $team->readInCall = $this->callToken;
+        return $team;
+    }
+
+    private function readGroupsRules(TeamDraft $team): void
+    {
+        $c = $this->c;
+        $locationId = $team->locationId;
         $byName = [];
         foreach ($c->groups->iterUserGroups($locationId) as $g) {
             $byName[(string) ($g['group_name'] ?? '')] = (string) $g['id'];
@@ -637,8 +654,6 @@ final class Accounts
         foreach (self::RULES as $key => $d) {
             $team->rules[$key] = $rules[$d['name']] ?? null;
         }
-        $this->readConnector($team);
-        return $team;
     }
 
     private function readConnector(TeamDraft $team): void

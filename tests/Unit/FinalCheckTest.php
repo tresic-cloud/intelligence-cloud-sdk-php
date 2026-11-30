@@ -20,7 +20,7 @@ final class FinalCheckTest extends TestCase
 
     private static function nested(int $levels): string
     {
-        return '{"type":"other","x":' . str_repeat('[', $levels - 2) . '1' . str_repeat(']', $levels - 2) . '}';
+        return '{"type":"other","x":' . str_repeat('[', $levels - 1) . '1' . str_repeat(']', $levels - 1) . '}';
     }
 
     public function testNestingOf64LevelsIsAcceptedAnd65Refused(): void

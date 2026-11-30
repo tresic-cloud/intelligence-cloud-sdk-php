@@ -26,7 +26,7 @@ final class Ids
         // declare(strict_types=1) passes them as an id: refused, since no id looks like that.
         return is_string($value) && $value !== '' && $value !== '.' && $value !== '..' && $value !== '1'
             && preg_match('/\A-?[0-9]+\.[0-9]+\z/', $value) !== 1
-            && preg_match('/\A[^\/\\\\?#%\s\x00-\x1f\x{7f}-\x{9f}]{1,128}\z/u', $value) === 1;
+            && preg_match('/\A[^\/\\\\?#%\s\p{Z}\x{FEFF}\x00-\x1f\x{7f}-\x{9f}]{1,128}\z/u', $value) === 1;
     }
 
     /** @throws InvalidRequestError */

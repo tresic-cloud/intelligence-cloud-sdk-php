@@ -42,6 +42,27 @@ final class SharedVectorsTest extends TestCase
     public static function retryAfter(): array { return self::sets('retry_after_vectors', 'header'); }
     public static function afterCall(): array { return self::sets('after_call_parse_vectors', 'name'); }
     public static function strictness(): array { return self::sets('fake_strictness_vectors', 'name'); }
+    public static function paths(): array
+    {
+        $out = [];
+        foreach (self::load('path_argument_vectors') as $i => $v) {
+            $out[$i . ' ' . json_encode($v['value'])] = [$v];
+        }
+        return $out;
+    }
+
+    /** @param array<string,mixed> $v */
+    #[DataProvider('paths')]
+    public function testPathArgument(array $v): void
+    {
+        self::assertSame($v['accepted'], \IntelligenceCloud\Internal\Ids::isPathSafe($v['value']));
+        if ($v['accepted']) {
+            self::assertSame($v['value'], \IntelligenceCloud\Internal\Ids::requirePath($v['value'], 'x'));
+        } else {
+            $this->expectException(\IntelligenceCloud\Exception\InvalidRequestError::class);
+            \IntelligenceCloud\Internal\Ids::requirePath($v['value'], 'x');
+        }
+    }
 
     /** @param array<string,mixed> $v */
     #[DataProvider('deliveryKeys')]
