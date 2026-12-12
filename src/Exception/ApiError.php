@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace IntelligenceCloud\Exception;
 
+use IntelligenceCloud\Internal\ApiKey;
+
 /**
  * An error response from the API.
  *
@@ -33,7 +35,7 @@ class ApiError extends IntelligenceCloudError
         ?\Throwable $previous = null,
         bool $sdkText = false,
     ) {
-        $this->serverMessage = $sdkText ? null : $message;
+        $this->serverMessage = $sdkText ? null : ApiKey::redact($message);
         parent::__construct($this->describe($sdkText ? $message : static::hint()), $status, $previous);
     }
 

@@ -58,6 +58,7 @@ final class PolicyTest extends TestCase
         // [class, parent]
         ['ApiError', 'IntelligenceCloudError'],
         ['AuthError', 'ApiError'],
+        ['ApiKeyNotAllowedError', 'ApiError'],
         ['MfaRequiredError', 'AuthError'],
         ['PasswordExpiredError', 'AuthError'],
         ['NotFoundError', 'ApiError'],
@@ -113,7 +114,7 @@ final class PolicyTest extends TestCase
         self::assertStringNotContainsString('5555550142', $e->getMessage());
         $m = new MfaRequiredError();
         self::assertSame('mfa_required', $m->errorCode);
-        self::assertStringContainsString('December 2026', $m->getMessage());
+        self::assertStringContainsString('31 March 2027', $m->getMessage());
         self::assertInstanceOf(AuthError::class, $m);
         $t = ConnectorTimeoutError::after(['id' => 'c1', 'status' => 'connecting'], 600);
         self::assertInstanceOf(ConnectorError::class, $t);
@@ -139,7 +140,7 @@ final class PolicyTest extends TestCase
         $params = (new \ReflectionMethod(Client::class, '__construct'))->getParameters();
         self::assertSame(['email', 'password'], [$params[0]->getName(), $params[1]->getName()]);
         $c = new Client('someone@example.com', 'pw');
-        self::assertSame('0.3.0', Client::VERSION);
+        self::assertSame('0.4.0', Client::VERSION);
         self::assertNotNull($c);
     }
 

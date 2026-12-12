@@ -99,7 +99,7 @@ final class AuthTest extends TestCase
             $ic->products->listProducts();
             self::fail('expected MfaRequiredError');
         } catch (MfaRequiredError $e) {
-            self::assertSame('Integration users need MFA off for their company. API keys arrive in December 2026.', $e->getMessage());
+            self::assertSame(MfaRequiredError::MESSAGE, $e->getMessage());
         }
     }
 

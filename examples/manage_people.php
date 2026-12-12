@@ -3,7 +3,7 @@
  * Look after the people of a customer: change a license, move a person, change a line, remove a
  * person, and check that the line lists match. Admin login. Every helper is safe to run again.
  *
- *   IC_ADMIN_EMAIL=… IC_ADMIN_PASSWORD=… COMPANY_ID=… php examples/manage_people.php
+ *   IC_API_KEY=… COMPANY_ID=… php examples/manage_people.php
  */
 
 declare(strict_types=1);
@@ -14,7 +14,7 @@ use IntelligenceCloud\Accounts\PersonSpec;
 use IntelligenceCloud\Client;
 use IntelligenceCloud\Exception\AccountError;
 
-$ic = new Client(email: getenv('IC_ADMIN_EMAIL'), password: getenv('IC_ADMIN_PASSWORD'));
+$ic = new Client(); // reads the reseller admin API key from IC_API_KEY
 $companyId = (string) getenv('COMPANY_ID');   // helpers take a Customer or its company id
 $accounts = $ic->accounts;
 $customer = $accounts->getCustomer($companyId);

@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace IntelligenceCloud\Exception;
 
 /**
- * The integration user has MFA on, so no tokens were issued.
- * Turn MFA off for the integration user's company (`mfa_enforced: false`).
+ * Password sign-in only: the user's company has sign-in codes (MFA) on, so no tokens were issued.
+ * Use an API key instead. Password sign-in is deprecated and will be retired on 31 March 2027.
  */
 class MfaRequiredError extends AuthError
 {
-    public const MESSAGE = 'Integration users need MFA off for their company. API keys arrive in December 2026.';
+    public const MESSAGE = 'Sign-in codes are on for the company of this user, so no tokens were issued. Use an API key instead: password sign-in is deprecated and will be retired on 31 March 2027.';
 
     public function __construct(?string $operationId = 'login')
     {

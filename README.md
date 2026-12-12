@@ -9,7 +9,7 @@ PHP client for the Intelligence Cloud partner API (`https://app.intelligence.clo
   signed-in person their own calls, tasks and alerts; `$ic->intelligence` reads calls, transcripts,
   recordings, alerts, tasks and insights; and the After Call and First Alert webhooks.
 
-Version 0.3.0. PHP 8.2 or later, Composer, Guzzle 7. Changes: `CHANGELOG.md`.
+Version 0.4.0. PHP 8.2 or later, Composer, Guzzle 7. Changes: `CHANGELOG.md`.
 
 SDK documentation: overview https://docs.intelligence.cloud/sdk/, quick start https://docs.intelligence.cloud/sdk/quick-start, every helper https://docs.intelligence.cloud/sdk/reference, events https://docs.intelligence.cloud/sdk/events, client options and errors https://docs.intelligence.cloud/sdk/configuration, downloads and versions https://docs.intelligence.cloud/sdk/downloads, testing https://docs.intelligence.cloud/sdk/testing. The API itself: the guide https://docs.intelligence.cloud/api and the API reference https://docs.intelligence.cloud/reference, built from https://docs.intelligence.cloud/openapi.yaml.
 
@@ -27,7 +27,7 @@ SDK documentation: overview https://docs.intelligence.cloud/sdk/, quick start ht
 10. [Testing your code](#testing-your-code)
 11. [Running helpers from more than one process](#running-helpers-from-more-than-one-process)
 12. [How many requests](#how-many-requests)
-13. [Upgrading from 0.2](#upgrading-from-02)
+13. [Moving from 0.3](#moving-from-03) and [Upgrading from 0.2](#upgrading-from-02)
 14. [Method list](#method-list)
 15. [Examples](#examples)
 
@@ -43,16 +43,42 @@ repository:
 ```bash
 unzip php.zip -d vendor-src
 composer config repositories.intelligence-cloud path vendor-src/php
-composer require intelligence-cloud/sdk:0.3.0
+composer require intelligence-cloud/sdk:0.4.0
 ```
 
 Required extensions: `json`, plus what Guzzle needs (`curl` recommended).
 
 ## Credentials
 
-Today every integration signs in with the email and password of a **dedicated integration user**.
-Turn MFA off for that user's company (`mfaOff: true` in `createCustomer`, or
-`$ic->companies->updateCompany($id, ['mfa_enforced' => false])`). **API keys arrive in December 2026.**
+**Customer and user management uses an API key.** A key belongs to one user and acts with that
+user's permissions; the account layer needs a full-access key of a reseller admin. To get a key, email
+support@tresic.cloud. The key goes on every request as `Authorization: Bearer <key>`: there is no
+sign-in, no token to keep and nothing to renew.
+
+```php
+use IntelligenceCloud\Client;
+
+$admin = new Client(apiKey: getenv('IC_API_KEY') ?: throw new RuntimeException('IC_API_KEY is not set'));
+$admin = new Client();   // the same: with no credentials the client reads IC_API_KEY
+```
+
+- The client checks the key's shape and checksum before any request and throws `InvalidRequestError`
+  for a key that was cut short or pasted with extra characters (a trailing newline included).
+- A 401 with a key is final: `AuthError` with code `API_KEY_INVALID` (the key is expired or revoked,
+  or its user is deactivated). The client never retries it. Ask for a new key.
+- A request that is not available with a key throws `ApiKeyNotAllowedError`, whose `$operation`
+  names it (`PATCH /companies/{companyId}`). Sign-in, sign-out and sign-in code settings are refused
+  before sending; change sign-in codes in the Admin UI.
+- `$ic->authMethod()` returns `"api_key"` or `"password"`. The key never appears in an error, a
+  `var_dump` or a log line: the SDK shows `icl_live_<lookup id>_[REDACTED]`.
+- Pass `apiKey` or `email` and `password`, never both; `tokenStore` is not used with a key.
+
+**Email and password sign-in is deprecated** and will be retired on 31 March 2027. It still works,
+and the first such client in a process raises one silenced `E_USER_DEPRECATED` notice (`@trigger_error`): it
+reaches your error handler and log but is never printed into a page. Conversation reads
+(`$ic->conversations`, `$ic->intelligence`) still sign in as an integration user today; API keys for
+conversation data are coming. Its company needs sign-in codes off: with an API key, ask for that at
+support@tresic.cloud (`mfaOff: true` in `createCustomer` works only with password sign-in).
 
 Use one client per credential:
 
@@ -66,21 +92,22 @@ checks the role once and throws `FrontlineRequiredError` instead of returning em
 `$ic->conversations` throws `WrongLoginError` for an administrator login, and `$ic->accounts`
 throws it for a user login.
 
-Keep credentials out of source code. Read them from your secret store or environment. Send secrets
-to Tresic only through **security@tresic.cloud**, and report security issues there too.
+Keep keys and passwords in a secrets manager, never in source code, a repository, a ticket, chat or
+email. Use one key per system. If a key may have been exposed, email support@tresic.cloud at once and it
+is revoked. Report security vulnerabilities to security@tresic.cloud.
 
 ```php
 use IntelligenceCloud\Client;
 
-$admin = new Client(email: getenv('IC_ADMIN_EMAIL'), password: getenv('IC_ADMIN_PASSWORD'));
-$user  = new Client(email: getenv('IC_USER_EMAIL'), password: getenv('IC_USER_PASSWORD'),
+$admin = new Client(apiKey: (string) getenv('IC_API_KEY'));
+$user  = new Client(email: getenv('IC_USER_EMAIL'), password: getenv('IC_USER_PASSWORD'), // deprecated
                     userAgent: 'riverbend-bi-sync/1.0');
 ```
 
-Constructor: `new Client(email, password, baseUrl = 'https://app.intelligence.cloud/api/v1',
+Constructor: `new Client(email = null, password = null, baseUrl = 'https://app.intelligence.cloud/api/v1',
 tokenStore = null, timeout = 30, httpClient = null, userAgent = null, sleeper = null,
 maxRetries = 3, connectorTimeout = 600, loginRateLimitWait = 60, maskNumbers = true,
-appUrl = 'https://app.intelligence.cloud', deadline = 120, clock = null)`. `userAgent` is sent ahead of
+appUrl = 'https://app.intelligence.cloud', deadline = 120, clock = null, apiKey = null)`. `userAgent` is sent ahead of
 the SDK's own; `httpClient` is any Guzzle `ClientInterface`; `deadline` bounds one API request with its
 sign-in, renewal, retries and waits (see [Retries](#retries)); `clock` replaces the clock the deadline
 reads. `sleeper` and `clock` are **test hooks**: `sleeper` (default `usleep`) is called for every wait (retries, Retry-After, connector checks), `clock` (default a monotonic clock, in seconds) is read for the deadline; pass your own to run waits instantly or drive time in a test (`FakeApi::client()` passes a no-op `sleeper`). `connectorTimeout` applies to the low-level connector methods only (`$client->connectors->createConnector()` and the others that wait); the account helpers (`createCustomer`, `addTeam`, `setConnector`) wait as long as the `timeout` of the `ConnectorSpec` you give them (default 600 seconds). `getenv()` returns `string|false`: check it before you pass it to the SDK, which declares strict types (`getenv('X') ?: throw new RuntimeException('X is not set')`; the examples cast with `(string)`). If you pass your own HTTP client, keep certificate verification on. The client never follows redirects, and refuses a `baseUrl` that is
@@ -88,7 +115,10 @@ not `https://` (except on localhost).
 
 **Reading values.** A value is a read-only property (`$customer->teams`, `$err->cause`, `$seeded->companyId`, `$api->writes`); an action or a lookup with arguments is a method (`$api->writesSince($start)`, `$api->count(...)`). The older zero-argument methods (`cause()`, `writes()`, `authLog()`, `companyId()`, `callType()` and the like) still work and are deprecated.
 
-### Sign-in, tokens and sign-out
+### Sign-in, tokens and sign-out (password sign-in only, deprecated)
+
+None of this applies to a client with an API key: it never signs in, keeps no tokens, and
+`$ic->login()` and `$ic->logout()` throw `ApiKeyNotAllowedError`.
 
 - The client signs in on first use and keeps the access and refresh tokens in its token store
   (memory by default).
@@ -106,8 +136,9 @@ not `https://` (except on localhost).
 - `$ic->close()` forgets the tokens locally. It does **not** sign out.
 - `$ic->logout()` signs out and **ends every session of that user, including the web app**. The SDK
   never calls it by itself.
-- Sign-in returning `mfa_required` throws `MfaRequiredError`: "Integration users need MFA off for
-  their company. API keys arrive in December 2026."
+- Sign-in returning `mfa_required` throws `MfaRequiredError`: "Sign-in codes are on for the company of
+  this user, so no tokens were issued. Use an API key instead: password sign-in is deprecated and will be
+  retired on 31 March 2027."
 - Sign-in returning `password_expired: true` throws `PasswordExpiredError`: a person signs in to the
   app as the integration user and sets a new password; then update your secret store.
 
@@ -161,7 +192,6 @@ $customer = $admin->accounts->createCustomer(new CustomerSpec(
         upsetCustomer: new AlertSetting(phrases: $upsetPhrases),
     ),
     companyId: $savedCompanyId,                                      // null the first time; store $customer->companyId
-    mfaOff: true,                                                    // the company has an integration user
 ));
 $team = $customer->teams[0];
 
@@ -475,9 +505,10 @@ The error tree is the same in every SDK language:
 ```
 IntelligenceCloudError
 ├─ ApiError ($status, $errorCode, $serverMessage, $requestId, $operationId)
-│   ├─ AuthError (401: sign-in failed, or the token could not be renewed)
-│   │   ├─ MfaRequiredError (the integration user's company has MFA on)
+│   ├─ AuthError (401: the API key cannot be used (code API_KEY_INVALID), sign-in failed, or the token could not be renewed)
+│   │   ├─ MfaRequiredError (password sign-in: the user's company has sign-in codes on)
 │   │   └─ PasswordExpiredError
+│   ├─ ApiKeyNotAllowedError (403 API_KEY_NOT_ALLOWED: not available with an API key; $operation)
 │   ├─ NotFoundError (404: not found, or outside what this login can see)
 │   ├─ ConflictError (409: duplicate, already active or inactive, extension held elsewhere; $extensions)
 │   ├─ ValidationError (400, 422)
@@ -766,7 +797,7 @@ final class MyIntegrationTest extends TestCase
 | `FakeApi` | Does |
 |---|---|
 | `new FakeApi(connectorOutcome: 'active', role: 'admin', strict: true)` | A new, empty fake |
-| `client(role: null, asUser: null, ...$clientOptions)` | A real `Client` (role `'admin'` or `'user'`); other named arguments go to the `Client` constructor; waits do not sleep unless you pass `sleeper`; `httpClient` is refused. `asUser` (role `'user'`): the id or email of a seeded person, so their calls, alerts, tasks and Insights Hub access follow their license and teams (a Base User sees only calls on their own lines, a manager their teams'; Insights Hub answers 403 without the product); clients for the same person share that login's sessions |
+| `client(role: null, asUser: null, ...$clientOptions)` | A real `Client` (role `'admin'` or `'user'`); with `apiKey: FakeApi::FAKE_API_KEY` it uses that key and acts as the reseller admin (any key that passes the client check works; `FakeApi::FAKE_REVOKED_API_KEY` is answered 401 `API_KEY_INVALID`; sign-in, sign-in code routes, `/products` and `/connector-types` answer 403 `API_KEY_NOT_ALLOWED` to a key); other named arguments go to the `Client` constructor; waits do not sleep unless you pass `sleeper`; `httpClient` is refused. `asUser` (role `'user'`): the id or email of a seeded person, so their calls, alerts, tasks and Insights Hub access follow their license and teams (a Base User sees only calls on their own lines, a manager their teams'; Insights Hub answers 403 without the product); clients for the same person share that login's sessions |
 | `seedCustomer(teams: 1, people: true)` | Riverbend Auto Group through the account layer: teams, Management, two Base Users per team, one manager. Returns `SeededCustomer` (`customer`, `baseUsers`, `managers`, `companyId`, `people`: `SeededPerson` with `userId`, `email`, `license`, `teams`, `lines`; all read-only properties) |
 | `seedCalls(n: 3, locationId: null, day: null, alerts: true, tasks: true, recording: false, topics: false)` | Fictional calls with details, tasks and alerts (555-01xx numbers), each reaching a seeded Base User's line in turn. `recording: true` adds a recording link (an example.com address that expires in two hours); `topics: true` fills topic volumes and rising topics. Returns the call ids, newest first |
 | `$connectorOutcome` | `'active'`, `'connected'`, `'error'` or `'stuck'` (never settles) for connection attempts made after it is set (a connector created or restarted later); it does not change connectors already waiting |
@@ -866,6 +897,20 @@ A helper given a company id reads the whole layout first (for a 1-team customer 
 
 The counts assume a freshly seeded customer with two Base Users per team and one manager, alert rules off before `activateAlerts`, a connector that settles at its first check, and the customer passed as an object to `addTeam`. **Each further 10 seconds a new connector takes to settle adds one request per connector** (one status check). At 5 a second a 10-team `addBaseManager` takes about 30 seconds; the client's retries absorb short 429 bursts.
 
+## Moving from 0.3
+
+- **Use an API key** for customer and user management: `new Client(apiKey: ...)`, or set `IC_API_KEY`
+  and call `new Client()`. Delete the stored integration password once the key works, and ask
+  support@tresic.cloud to deactivate that login.
+- **Email and password still work** with a deprecation notice, until 31 March 2027. `email` and
+  `password` are now optional arguments; pass both, or neither with `apiKey`.
+- **`CustomerSpec` `mfaOff` is deprecated.** With a key it throws `ApiKeyNotAllowedError` before
+  anything is written; leave it out. With a password it still works and raises a deprecation notice.
+- **New error** `ApiKeyNotAllowedError` (an `ApiError`, status 403). A 401 with a key is an `AuthError`
+  with code `API_KEY_INVALID`.
+- **Testing:** `FakeApi::client(apiKey: FakeApi::FAKE_API_KEY)`; `FakeApi::FAKE_REVOKED_API_KEY` for the
+  401 path.
+
 ## Upgrading from 0.2
 
 - **Connectors in account helpers:** a connector that does not settle, or ends in error, arrives as `AccountError` (step `"connectors"`) whose cause is `ConnectorTimeoutError` or `ConnectorError`, once everything else is built. A 0.2-style `catch (ConnectorTimeoutError)` around `addTeam` no longer catches it:
@@ -942,8 +987,8 @@ and `searchAlerts(alertName:, numbers:, text:, sentiment:, dateFrom:, dateTo:, l
 | `examples/nightly_catch_up.php` | Once-a-day catch-up over the last 48 hours |
 | `examples/after-call-sample.json` | A sample After Call event to post to your receiver locally |
 
-Administrator examples read `IC_ADMIN_EMAIL` and `IC_ADMIN_PASSWORD`; the others, which sign in as a person,
-read `IC_USER_EMAIL` and `IC_USER_PASSWORD`. The receivers read `IC_WEBHOOK_TOKEN` /
+Administrator examples read a reseller admin API key from `IC_API_KEY`; the others, which sign in as a person
+(deprecated password sign-in), read `IC_USER_EMAIL` and `IC_USER_PASSWORD`. The receivers read `IC_WEBHOOK_TOKEN` /
 `IC_ALERT_WEBHOOK_TOKEN` (at least 32 characters) and `IC_QUEUE_DSN` (a PDO DSN for the shared store). Each
 example uses the fictional customer Riverbend Auto Group.
 
