@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-12-12)
 
 - **API key sign-in.** `new Client(apiKey: ...)`, or `IC_API_KEY` when no credentials are passed. The key goes on every request as a Bearer header; no sign-in, tokens or renewal. The key's shape and checksum are checked before any request (`InvalidRequestError`, without the value). A 401 with a key is final: `AuthError` with code `API_KEY_INVALID`, never retried. `apiKey` with `email` or `password`, or with `tokenStore`, throws `InvalidRequestError`. `$ic->authMethod()` returns `"api_key"` or `"password"`.
 - **New error `ApiKeyNotAllowedError`** (an `ApiError`, 403 `API_KEY_NOT_ALLOWED`; `$operation` is the method and path template). Thrown before sending for sign-in, sign-out, the companies sign-in code summary and `mfa_enforced` on `updateCompany`; any other `API_KEY_NOT_ALLOWED` from the platform maps to it.
