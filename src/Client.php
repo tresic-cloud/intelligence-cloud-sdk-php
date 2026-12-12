@@ -85,7 +85,7 @@ use Psr\Http\Message\ResponseInterface;
  */
 final class Client
 {
-    public const VERSION = '0.4.0';
+    public const VERSION = '0.4.1';
     public const PASSWORD_DEPRECATION = 'Signing in with an email and password is deprecated and will be retired on 31 March 2027. Use an API key: see https://docs.intelligence.cloud/sdk/moving-from-0-3';
 
     /**
@@ -191,7 +191,7 @@ final class Client
         if ($apiKey === null && $email === null && $password === null) {
             $env = getenv('IC_API_KEY');
             if (!is_string($env) || $env === '') {
-                throw new InvalidRequestError('Pass apiKey (or set IC_API_KEY), or email and password.');
+                throw new InvalidRequestError('Give apiKey (or set IC_API_KEY), or email and password.');
             }
             $apiKey = $env;
         }
@@ -205,8 +205,8 @@ final class Client
             if (!ApiKey::isValid($apiKey)) {
                 throw new InvalidRequestError('apiKey: this is not an Intelligence Cloud API key. Check that it was copied whole.');
             }
-        } elseif ($email === null || $password === null) {
-            throw new InvalidRequestError('email and password are both required (or pass apiKey).');
+        } elseif ($email === null || $email === '' || $password === null || $password === '') {
+            throw new InvalidRequestError('Give apiKey (or set IC_API_KEY), or email and password.');
         } elseif (!self::$passwordWarned) {
             self::$passwordWarned = true;
             @trigger_error(self::PASSWORD_DEPRECATION, E_USER_DEPRECATED);
@@ -338,7 +338,10 @@ final class Client
      */
     public function logout(): void
     {
-        // With an API key: ApiKeyNotAllowedError (there is no session to end; revoke the key instead).
+        if ($this->apiKey !== null) {
+            // There is no session to end: a key is revoked in the app.
+            throw new InvalidRequestError('logout() is for email and password sign-in; a client with an API key needs none.');
+        }
         $this->call('logout');
         $this->tokenStore->set(null);
     }
@@ -441,7 +444,7 @@ final class Client
     public function login(): array
     {
         if ($this->apiKey !== null) {
-            throw new ApiKeyNotAllowedError('POST /auth/login', 'Signing in is not available with an API key: the key is sent with every request.', null, 'login');
+            throw new InvalidRequestError('login() is for email and password sign-in; a client with an API key needs none.');
         }
         return $this->budget(fn () => $this->tokenStore->withLock(function (): array {
             $this->signIn();
