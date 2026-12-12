@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1 (unreleased)
+
+### What changed for callers
+
+The three SDKs now behave the same way with an API key.
+
+- **`login()` and `logout()` on a client with an API key throw `InvalidRequestError`** ("... is for email and password sign-in; a client with an API key needs none."). They used to throw `ApiKeyNotAllowedError`. No request is made in either case. Code that caught `ApiKeyNotAllowedError` around these calls should catch `InvalidRequestError`.
+- **An empty email or password counts as missing:** `new Client(email: '', password: 'x')` throws `InvalidRequestError` when it is built. The message for missing credentials is now "Give apiKey (or set IC_API_KEY), or email and password." in every case.
+- Documentation: `ApiKeyNotAllowedError` no longer lists security settings among the requests no key may make. A key may read a company's security settings (`getCompanySecuritySettings`); changing them is not part of the published API.
+
 ## 0.4.0 (2026-12-12)
 
 - **API key sign-in.** `new Client(apiKey: ...)`, or `IC_API_KEY` when no credentials are passed. The key goes on every request as a Bearer header; no sign-in, tokens or renewal. The key's shape and checksum are checked before any request (`InvalidRequestError`, without the value). A 401 with a key is final: `AuthError` with code `API_KEY_INVALID`, never retried. `apiKey` with `email` or `password`, or with `tokenStore`, throws `InvalidRequestError`. `$ic->authMethod()` returns `"api_key"` or `"password"`.

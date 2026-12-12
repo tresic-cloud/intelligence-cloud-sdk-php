@@ -43,7 +43,7 @@ repository:
 ```bash
 unzip php.zip -d vendor-src
 composer config repositories.intelligence-cloud path vendor-src/php
-composer require intelligence-cloud/sdk:0.4.0
+composer require intelligence-cloud/sdk:0.4.1
 ```
 
 Required extensions: `json`, plus what Guzzle needs (`curl` recommended).
@@ -118,7 +118,7 @@ not `https://` (except on localhost).
 ### Sign-in, tokens and sign-out (password sign-in only, deprecated)
 
 None of this applies to a client with an API key: it never signs in, keeps no tokens, and
-`$ic->login()` and `$ic->logout()` throw `ApiKeyNotAllowedError`.
+`$ic->login()` and `$ic->logout()` throw `InvalidRequestError`.
 
 - The client signs in on first use and keeps the access and refresh tokens in its token store
   (memory by default).

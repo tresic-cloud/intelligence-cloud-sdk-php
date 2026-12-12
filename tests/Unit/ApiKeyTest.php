@@ -145,8 +145,6 @@ final class ApiKeyTest extends TestCase
         $ic = $this->keyed([]);
         foreach ([
             fn () => $ic->companies->getCompaniesMfaSummary('00000000-0000-4000-8000-0000000000aa'),
-            fn () => $ic->login(),
-            fn () => $ic->logout(),
             fn () => $ic->companies->updateCompany('00000000-0000-4000-8000-000000000001', ['mfa_enforced' => false]),
         ] as $call) {
             try {
@@ -159,6 +157,20 @@ final class ApiKeyTest extends TestCase
         self::assertSame([], $this->history);
     }
 
+    public function testLoginAndLogoutOnAKeyClientAreInvalidRequests(): void
+    {
+        $ic = $this->keyed([]);
+        foreach ([fn () => $ic->login(), fn () => $ic->logout()] as $call) {
+            try {
+                $call();
+                self::fail('not refused');
+            } catch (InvalidRequestError $e) {
+                self::assertStringContainsString('a client with an API key needs none', $e->getMessage());
+            }
+        }
+        self::assertSame([], $this->history);
+    }
+
     public function testCredentialRules(): void
     {
         $cases = [
@@ -166,6 +178,8 @@ final class ApiKeyTest extends TestCase
             ['email' => 'a@example.com', 'password' => null, 'apiKey' => self::key()],
             ['email' => null, 'password' => null, 'apiKey' => self::key(), 'tokenStore' => new InMemoryTokenStore()],
             ['email' => 'a@example.com', 'password' => null],
+            ['email' => 'a@example.com', 'password' => ''],
+            ['email' => '', 'password' => 'pw'],
         ];
         foreach ($cases as $opts) {
             try {
