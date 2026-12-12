@@ -232,8 +232,10 @@ final class ApiKeyTest extends TestCase
         $flag = new \ReflectionProperty(Client::class, 'passwordWarned');
         $flag->setValue(null, false);
         $seen = [];
-        set_error_handler(static function (int $no, string $msg) use (&$seen): bool {
+        $silenced = [];
+        set_error_handler(static function (int $no, string $msg) use (&$seen, &$silenced): bool {
             $seen[] = [$no, $msg];
+            $silenced[] = (error_reporting() & E_USER_DEPRECATED) === 0; // raised with @: never displayed
             return true;
         }, E_USER_DEPRECATED);
         try {
@@ -244,6 +246,7 @@ final class ApiKeyTest extends TestCase
             restore_error_handler();
         }
         self::assertSame([[E_USER_DEPRECATED, Client::PASSWORD_DEPRECATION]], $seen);
+        self::assertSame([true], $silenced);
         self::assertStringContainsString('31 March 2027', Client::PASSWORD_DEPRECATION);
     }
 
@@ -279,6 +282,7 @@ final class ApiKeyTest extends TestCase
         $seen = [];
         set_error_handler(static function (int $no, string $msg) use (&$seen): bool {
             $seen[] = $msg;
+            self::assertSame(0, error_reporting() & E_USER_DEPRECATED, 'raised with @');
             return true;
         }, E_USER_DEPRECATED);
         try {

@@ -209,7 +209,7 @@ final class Client
             throw new InvalidRequestError('email and password are both required (or pass apiKey).');
         } elseif (!self::$passwordWarned) {
             self::$passwordWarned = true;
-            trigger_error(self::PASSWORD_DEPRECATION, E_USER_DEPRECATED);
+            @trigger_error(self::PASSWORD_DEPRECATION, E_USER_DEPRECATED);
         }
         $this->email = $email;
         $this->password = $password;

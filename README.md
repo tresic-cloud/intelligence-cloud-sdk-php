@@ -74,7 +74,8 @@ $admin = new Client();   // the same: with no credentials the client reads IC_AP
 - Pass `apiKey` or `email` and `password`, never both; `tokenStore` is not used with a key.
 
 **Email and password sign-in is deprecated** and will be retired on 31 March 2027. It still works,
-and the first such client in a process raises one `E_USER_DEPRECATED` notice. Conversation reads
+and the first such client in a process raises one silenced `E_USER_DEPRECATED` notice (`@trigger_error`): it
+reaches your error handler and log but is never printed into a page. Conversation reads
 (`$ic->conversations`, `$ic->intelligence`) still sign in as an integration user today; API keys for
 conversation data are coming. Its company needs sign-in codes off: with an API key, ask for that at
 support@tresic.cloud (`mfaOff: true` in `createCustomer` works only with password sign-in).

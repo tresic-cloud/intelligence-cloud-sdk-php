@@ -762,7 +762,7 @@ final class Accounts
             }
             if (!self::$mfaOffWarned) {
                 self::$mfaOffWarned = true;
-                trigger_error('CustomerSpec mfaOff is deprecated and will be removed with password sign-in.', E_USER_DEPRECATED);
+                @trigger_error('CustomerSpec mfaOff is deprecated and will be removed with password sign-in.', E_USER_DEPRECATED);
             }
         }
         $me = $this->requireAdmin();
