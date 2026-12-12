@@ -23,7 +23,11 @@ final class CustomerSpec
          * only when its primary contact email is admin.email; otherwise ConflictError is thrown.
          */
         public readonly ?string $companyId = null,
-        /** true for a company whose users include an integration user. */
+        /**
+         * Deprecated: switches sign-in codes off for the company, for an integration user that signs in
+         * with an email and password. Removed with password sign-in. Not available with an API key
+         * (ApiKeyNotAllowedError before anything is written).
+         */
         public readonly bool $mfaOff = false,
         public readonly ?string $ssoDomain = null,
         /** Reactivate a company or location found inactive. */

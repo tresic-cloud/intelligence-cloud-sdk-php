@@ -12,6 +12,7 @@ use IntelligenceCloud\Accounts\CustomerSpec;
 use IntelligenceCloud\Accounts\PersonSpec;
 use IntelligenceCloud\Accounts\TeamSpec;
 use IntelligenceCloud\Client;
+use IntelligenceCloud\Exception\ApiKeyNotAllowedError;
 use IntelligenceCloud\Exception\AccountError;
 use IntelligenceCloud\Exception\ConflictError;
 use IntelligenceCloud\Exception\ExtensionMappingError;
@@ -59,7 +60,7 @@ final class AdminLifecycleLiveTest extends LiveTestCase
                 upsetCustomer: new AlertSetting(phrases: self::phrases('IC_LIVE_UPSET_PHRASES_FILE')),
             ),
             companyCode: self::env('IC_LIVE_COMPANY_CODE'),
-            mfaOff: true,
+            mfaOff: self::admin()->authMethod() === 'password', // not available with an API key
             reactivate: true, // a previous run deactivated it
         );
     }
@@ -139,7 +140,9 @@ final class AdminLifecycleLiveTest extends LiveTestCase
         if (self::expectConnector() === 'error') {
             self::assertSame('invalid_permissions', $team->connectorStateReason);
         }
-        self::assertFalse(Client::unwrap($ic->companies->getCompany($c->companyId))['mfa_enforced']);
+        if ($ic->authMethod() === 'password') {
+            self::assertFalse(Client::unwrap($ic->companies->getCompany($c->companyId))['mfa_enforced']);
+        }
         self::assertNull($c->management->rules->customerThreat, 'Management has no alert rules');
         $rule = Client::unwrap($ic->firstAlert->getAlertRule($team->locationId, (string) $team->rules->customerThreat));
         self::assertSame('all', $rule['match_logic']);
@@ -158,6 +161,21 @@ final class AdminLifecycleLiveTest extends LiveTestCase
         }
         self::assertSame([], $again->created);
         self::assertSame($team->rules->customerThreat, $again->teams[0]->rules->customerThreat);
+    }
+
+    #[Depends('testCreateCustomer')]
+    public function testMfaSettingIsRefusedWithAKey(): void
+    {
+        $ic = self::admin();
+        if ($ic->authMethod() !== 'api_key') {
+            self::markTestSkipped('IC_API_KEY is not set.');
+        }
+        try {
+            $ic->companies->updateCompany(self::$customer->companyId, ['mfa_enforced' => true]);
+            self::fail('accepted');
+        } catch (ApiKeyNotAllowedError $e) {
+            self::assertSame('PATCH /companies/{companyId}', $e->operation);
+        }
     }
 
     #[Depends('testCreateCustomer')]

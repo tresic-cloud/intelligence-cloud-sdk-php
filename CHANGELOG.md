@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+- **API key sign-in.** `new Client(apiKey: ...)`, or `IC_API_KEY` when no credentials are passed. The key goes on every request as a Bearer header; no sign-in, tokens or renewal. The key's shape and checksum are checked before any request (`InvalidRequestError`, without the value). A 401 with a key is final: `AuthError` with code `API_KEY_INVALID`, never retried. `apiKey` with `email` or `password`, or with `tokenStore`, throws `InvalidRequestError`. `$ic->authMethod()` returns `"api_key"` or `"password"`.
+- **New error `ApiKeyNotAllowedError`** (an `ApiError`, 403 `API_KEY_NOT_ALLOWED`; `$operation` is the method and path template). Thrown before sending for sign-in, sign-out, the companies sign-in code summary and `mfa_enforced` on `updateCompany`; any other `API_KEY_NOT_ALLOWED` from the platform maps to it.
+- **Email and password sign-in is deprecated** and will be retired on 31 March 2027. It works as in 0.3.0; the first such client in a process raises one `E_USER_DEPRECATED` notice. `email` and `password` are now optional constructor arguments; `apiKey` is a new named argument at the end.
+- **`CustomerSpec` `mfaOff` is deprecated**: with a key `createCustomer` throws `ApiKeyNotAllowedError` before any write; with a password it works and raises a deprecation notice. `MfaRequiredError`'s message now points to API keys.
+- **Keys are redacted** in every error message, server message and `var_dump` of the client: `icl_<env>_<lookup id>_[REDACTED]`.
+- **Testing:** `FakeApi::client(apiKey: FakeApi::FAKE_API_KEY)` acts as the reseller admin; `FakeApi::FAKE_REVOKED_API_KEY` gets 401 `API_KEY_INVALID` with `WWW-Authenticate`; requests sent with a key to sign-in, sign-in code, `/products` and `/connector-types` routes get 403 `API_KEY_NOT_ALLOWED`. The fake's own password clients and `seedCustomer` do not raise the deprecation notices.
+- Live suite: the admin tests use `IC_API_KEY` when it is set.
+
 ## 0.3.0 (2026-12-01)
 
 ### What changed for callers

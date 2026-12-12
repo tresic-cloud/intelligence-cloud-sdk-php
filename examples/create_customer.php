@@ -8,7 +8,7 @@
  * still created, and the two phrase alerts are listed in $customer->pending until setAlerts adds
  * them. Running it again with the same input changes nothing.
  *
- *   IC_ADMIN_EMAIL=… IC_ADMIN_PASSWORD=… IC_PBX_API_KEY=… php examples/create_customer.php --apply
+ *   IC_API_KEY=… IC_PBX_API_KEY=… php examples/create_customer.php --apply
  */
 
 declare(strict_types=1);
@@ -46,7 +46,6 @@ $spec = new CustomerSpec(
         upsetCustomer: $upset ? new AlertSetting(phrases: $upset) : null,
     ),
     companyId: getenv('IC_COMPANY_ID') ?: null,   // store $customer->companyId after the first run
-    mfaOff: true,
 );
 $user = new PersonSpec('sam.ortiz@example.com', 'Sam', 'Ortiz');
 $manager = new PersonSpec('dana.cho@example.com', 'Dana', 'Cho');
@@ -60,7 +59,7 @@ if (!in_array('--apply', $argv, true)) {
     exit(0);
 }
 
-$admin = new Client(email: getenv('IC_ADMIN_EMAIL'), password: getenv('IC_ADMIN_PASSWORD'));
+$admin = new Client(); // reads the reseller admin API key from IC_API_KEY
 try {
     $customer = $admin->accounts->createCustomer($spec);
     $team = $customer->teams[0];

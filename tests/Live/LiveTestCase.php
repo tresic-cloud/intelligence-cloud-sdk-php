@@ -11,6 +11,8 @@ use IntelligenceCloud\Client;
  * Everything comes from the environment; nothing about the test tenant is written here.
  *
  * Environment:
+ * - IC_API_KEY: a full-access reseller admin API key. When set, the admin tests use it; otherwise
+ *   IC_RESELLER_USER / IC_RESELLER_PASSWORD (deprecated password sign-in).
  * - IC_RESELLER_USER / IC_RESELLER_PASSWORD: reseller admin integration user.
  * - IC_FRONTLINE_USER / IC_FRONTLINE_PASSWORD: frontline integration user, READ ONLY.
  * - SBX_NS_API_URL / SBX_NS_DOMAIN / SBX_NS_API_KEY: phone-system connector settings for the test company.
@@ -45,7 +47,10 @@ abstract class LiveTestCase extends \PHPUnit\Framework\TestCase
 
     protected static function admin(): Client
     {
-        return self::$admin ??= self::make('IC_RESELLER_USER', 'IC_RESELLER_PASSWORD');
+        $key = self::env('IC_API_KEY');
+        return self::$admin ??= $key !== null
+            ? new Client(apiKey: $key, userAgent: 'sdk-live-tests')
+            : self::make('IC_RESELLER_USER', 'IC_RESELLER_PASSWORD');
     }
 
     protected static function frontline(): Client

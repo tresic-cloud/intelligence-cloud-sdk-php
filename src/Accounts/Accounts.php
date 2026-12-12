@@ -8,6 +8,7 @@ use IntelligenceCloud\Api\ConnectorsApi;
 use IntelligenceCloud\Internal\Text;
 use IntelligenceCloud\Api\Mappings;
 use IntelligenceCloud\Client;
+use IntelligenceCloud\Exception\ApiKeyNotAllowedError;
 use IntelligenceCloud\Exception\AccountError;
 use IntelligenceCloud\Exception\ApiError;
 use IntelligenceCloud\Exception\ConflictError;
@@ -86,6 +87,8 @@ final class Accounts
     /** @var list<array<string,mixed>>|null */
     private ?array $verticals = null;
     /** @var list<string>|null */
+
+    private static bool $mfaOffWarned = false;
 
     public function __construct(private readonly Client $c)
     {
@@ -747,6 +750,20 @@ final class Accounts
         $mgmtName = $spec->companyName . self::MANAGEMENT_SUFFIX;
         if ($spec->team->name === $mgmtName) {
             throw new InvalidRequestError(sprintf('"%s" is the Management location; name the team differently', $mgmtName));
+        }
+        if ($spec->mfaOff) {
+            if ($c->authMethod() === 'api_key') {
+                throw new ApiKeyNotAllowedError(
+                    'PATCH /companies/{companyId}',
+                    'Switching sign-in codes off is not available with an API key (CustomerSpec mfaOff). Leave mfaOff false.',
+                    null,
+                    'updateCompany',
+                );
+            }
+            if (!self::$mfaOffWarned) {
+                self::$mfaOffWarned = true;
+                trigger_error('CustomerSpec mfaOff is deprecated and will be removed with password sign-in.', E_USER_DEPRECATED);
+            }
         }
         $me = $this->requireAdmin();
         $this->checkConnector($spec->connector);
@@ -2138,7 +2155,10 @@ final class Accounts
      * Add the customer's integration (data-reading) user across every team: password sign-in,
      * tagged department "integration", all three products, the alert groups and Insights Hub
      * Access, alert email off, every team's lines. Later Base Users' lines are added to it. The
-     * company needs MFA off (`CustomerSpec::$mfaOff`) for it to sign in.
+     * company needs sign-in codes off for it to sign in: with an API key, ask for that at
+     * support@tresic.cloud (`CustomerSpec::$mfaOff` works only with password sign-in). Integration
+     * users sign in with a password, which is deprecated and will be retired on 31 March 2027; API keys
+     * for conversation data are coming.
      */
     public function addIntegrationUser(Customer|string $customer, PersonSpec $person, bool $invite = true): Member
     {

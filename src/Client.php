@@ -32,6 +32,7 @@ use IntelligenceCloud\Auth\InMemoryTokenStore;
 use IntelligenceCloud\Auth\Tokens;
 use IntelligenceCloud\Auth\TokenStore;
 use IntelligenceCloud\Exception\ApiError;
+use IntelligenceCloud\Exception\ApiKeyNotAllowedError;
 use IntelligenceCloud\Exception\AuthError;
 use IntelligenceCloud\Exception\ConflictError;
 use IntelligenceCloud\Exception\InvalidRequestError;
@@ -41,6 +42,7 @@ use IntelligenceCloud\Exception\NotFoundError;
 use IntelligenceCloud\Exception\PasswordExpiredError;
 use IntelligenceCloud\Exception\RateLimitError;
 use IntelligenceCloud\Exception\ValidationError;
+use IntelligenceCloud\Internal\ApiKey;
 use IntelligenceCloud\Internal\Ids;
 use IntelligenceCloud\Internal\Projector;
 use IntelligenceCloud\Internal\Query;
@@ -50,8 +52,17 @@ use Psr\Http\Message\ResponseInterface;
 /**
  * Intelligence Cloud partner API client. One client per credential.
  *
- *     $ic = new Client(email: getenv('IC_EMAIL'), password: getenv('IC_PASSWORD'));
+ *     $ic = new Client(apiKey: getenv('IC_API_KEY'));
+ *     $ic = new Client();                     // the same: reads IC_API_KEY
  *     $me = $ic->intelligence->whoami();
+ *
+ * **API key (recommended).** The key goes on every request as `Authorization: Bearer <key>`. There is
+ * no sign-in, no token and no renewal; a 401 with a key is final (AuthError, code API_KEY_INVALID:
+ * the key is expired, revoked or its user is deactivated). A request that is not available with a key
+ * throws ApiKeyNotAllowedError. The key acts as the user it belongs to, with that user's permissions.
+ *
+ * **Email and password (deprecated).** Signing in with an email and password still works and will
+ * be retired on 31 March 2027. Everything below about sign-in, tokens and renewal applies to it only.
  *
  * Operations are grouped by reference section: $ic->companies, $ic->locations, $ic->users, …
  * $ic->intelligence holds the conversation-intelligence helpers, $ic->accounts creates and
@@ -74,7 +85,17 @@ use Psr\Http\Message\ResponseInterface;
  */
 final class Client
 {
-    public const VERSION = '0.3.0';
+    public const VERSION = '0.4.0';
+    public const PASSWORD_DEPRECATION = 'Signing in with an email and password is deprecated and will be retired on 31 March 2027. Use an API key: see https://docs.intelligence.cloud/sdk/moving-from-0-3';
+
+    /**
+     * Operations the platform never accepts with an API key (sign-in and sign-in codes). The client
+     * refuses them before sending. Setting `mfa_enforced` with updateCompany is refused the same way.
+     * Any other 403 API_KEY_NOT_ALLOWED from the platform becomes ApiKeyNotAllowedError.
+     */
+    private const REFUSED_WITH_KEY = ['login', 'refresh', 'logout', 'getCompaniesMfaSummary'];
+
+    private static bool $passwordWarned = false;
     public const DEFAULT_BASE_URL = 'https://app.intelligence.cloud/api/v1';
     public const DEFAULT_APP_URL = 'https://app.intelligence.cloud';
     public const DEFAULT_DEADLINE = 120.0;
@@ -128,10 +149,17 @@ final class Client
     private ?float $deadlineAt = null;
     /** @var array<string,mixed> */
     private array $signedInUser = [];
+    private readonly ?string $email;
+    private readonly ?string $password;
+    private readonly ?string $apiKey;
 
+    /**
+     * Pass `apiKey`, or `email` and `password` (deprecated), never both. With none of the three the
+     * client reads the API key from the IC_API_KEY environment variable.
+     */
     public function __construct(
-        private readonly string $email,
-        #[\SensitiveParameter] private readonly string $password,
+        ?string $email = null,
+        #[\SensitiveParameter] ?string $password = null,
         string $baseUrl = self::DEFAULT_BASE_URL,
         ?TokenStore $tokenStore = null,
         private readonly float $timeout = 30.0,
@@ -157,7 +185,35 @@ final class Client
         float $deadline = self::DEFAULT_DEADLINE,
         /** Replaces the clock (seconds, monotonic) the deadline reads: for tests. */
         ?callable $clock = null,
+        /** An Intelligence Cloud API key (`icl_live_…`). Keep it in a secrets manager, never in code. */
+        #[\SensitiveParameter] ?string $apiKey = null,
     ) {
+        if ($apiKey === null && $email === null && $password === null) {
+            $env = getenv('IC_API_KEY');
+            if (!is_string($env) || $env === '') {
+                throw new InvalidRequestError('Pass apiKey (or set IC_API_KEY), or email and password.');
+            }
+            $apiKey = $env;
+        }
+        if ($apiKey !== null && ($email !== null || $password !== null)) {
+            throw new InvalidRequestError('Use either apiKey or email and password, not both.');
+        }
+        if ($apiKey !== null) {
+            if ($tokenStore !== null) {
+                throw new InvalidRequestError('tokenStore is not used with an API key: there are no tokens to keep.');
+            }
+            if (!ApiKey::isValid($apiKey)) {
+                throw new InvalidRequestError('apiKey: this is not an Intelligence Cloud API key. Check that it was copied whole.');
+            }
+        } elseif ($email === null || $password === null) {
+            throw new InvalidRequestError('email and password are both required (or pass apiKey).');
+        } elseif (!self::$passwordWarned) {
+            self::$passwordWarned = true;
+            trigger_error(self::PASSWORD_DEPRECATION, E_USER_DEPRECATED);
+        }
+        $this->email = $email;
+        $this->password = $password;
+        $this->apiKey = $apiKey;
         if (!($deadline > 0)) {
             throw new InvalidRequestError('deadline: a number of seconds above 0');
         }
@@ -208,7 +264,16 @@ final class Client
     /** @return array<string,string> */
     public function __debugInfo(): array
     {
-        return ['baseUrl' => $this->baseUrl, 'email' => $this->email, 'password' => '<redacted>'];
+        if ($this->apiKey !== null) {
+            return ['baseUrl' => $this->baseUrl, 'authMethod' => 'api_key', 'apiKey' => ApiKey::redact($this->apiKey)];
+        }
+        return ['baseUrl' => $this->baseUrl, 'authMethod' => 'password', 'email' => $this->email, 'password' => '<redacted>'];
+    }
+
+    /** How this client authenticates: "api_key" or "password". The key itself is never exposed. */
+    public function authMethod(): string
+    {
+        return $this->apiKey !== null ? 'api_key' : 'password';
     }
 
     // ------------------------------------------------------------------ public core
@@ -227,6 +292,9 @@ final class Client
         $op = SpecTables::OPERATIONS[$operationId] ?? null;
         if ($op === null) {
             throw new InvalidRequestError(sprintf('Unknown operation "%s".', $operationId));
+        }
+        if ($this->apiKey !== null) {
+            $this->refuseWithKey($operationId, $op, $body);
         }
         $path = $this->buildPath($op['path'], $path, $operationId);
         $qs = Query::build($operationId, $op['query'], $query);
@@ -270,6 +338,7 @@ final class Client
      */
     public function logout(): void
     {
+        // With an API key: ApiKeyNotAllowedError (there is no session to end; revoke the key instead).
         $this->call('logout');
         $this->tokenStore->set(null);
     }
@@ -371,6 +440,9 @@ final class Client
      */
     public function login(): array
     {
+        if ($this->apiKey !== null) {
+            throw new ApiKeyNotAllowedError('POST /auth/login', 'Signing in is not available with an API key: the key is sent with every request.', null, 'login');
+        }
         return $this->budget(fn () => $this->tokenStore->withLock(function (): array {
             $this->signIn();
             return $this->signedInUser;
@@ -551,7 +623,7 @@ final class Client
         $attempt = 0;
         $renewed = false;
         while (true) {
-            $token = $auth ? $this->accessToken() : null;
+            $token = $auth ? ($this->apiKey ?? $this->accessToken()) : null;
             $options['attempt'] = $attempt;
             try {
                 $res = $this->transfer($method, $path, $query, $body, $headers, $operationId, $token, $options);
@@ -566,7 +638,7 @@ final class Client
                 throw $e;
             }
             $status = $res->getStatusCode();
-            if ($auth && $status === 401 && !$renewed) {
+            if ($auth && $status === 401 && !$renewed && $this->apiKey === null) {
                 $renewed = true;
                 $this->renew($token);
                 continue;
@@ -745,6 +817,14 @@ final class Client
                 true,
             );
         }
+        if ($status === 403 && $code === ApiKeyNotAllowedError::CODE) {
+            $op = SpecTables::OPERATIONS[$operationId] ?? null;
+            return new ApiKeyNotAllowedError($op !== null ? $op['method'] . ' ' . $op['path'] : $operationId, null, $requestId, $operationId);
+        }
+        if ($status === 401 && $this->apiKey !== null) {
+            // Expired, revoked, or its user deactivated: the API gives no reason, and a key is never retried.
+            return new AuthError($status, $code ?? 'API_KEY_INVALID', 'The API key cannot be used: it is expired or revoked, or its user is deactivated.', $requestId, $operationId, null, true);
+        }
         return match (true) {
             $status === 401 => new AuthError($status, $code, $message, $requestId, $operationId, null, $sdk),
             $status === 404 => new NotFoundError($status, $code, $message, $requestId, $operationId, null, $sdk),
@@ -873,6 +953,27 @@ final class Client
                 implode(', ', $unknown),
                 implode(', ', $allowed),
             ));
+        }
+    }
+
+    /**
+     * Throw ApiKeyNotAllowedError for a request the platform never accepts with an API key.
+     *
+     * @param array<string,mixed> $op
+     * @param array<mixed>|null $body
+     */
+    private function refuseWithKey(string $operationId, array $op, #[\SensitiveParameter] ?array $body): void
+    {
+        if (in_array($operationId, self::REFUSED_WITH_KEY, true)) {
+            throw new ApiKeyNotAllowedError($op['method'] . ' ' . $op['path'], null, null, $operationId);
+        }
+        if ($operationId === 'updateCompany' && is_array($body) && array_key_exists('mfa_enforced', $body)) {
+            throw new ApiKeyNotAllowedError(
+                $op['method'] . ' ' . $op['path'],
+                'Changing sign-in codes (mfa_enforced) is not available with an API key. Change it in the Admin UI.',
+                null,
+                $operationId,
+            );
         }
     }
 

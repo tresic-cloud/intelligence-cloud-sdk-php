@@ -18,6 +18,7 @@ use IntelligenceCloud\Accounts\TeamSpec;
 use IntelligenceCloud\Client;
 use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Accounts\Secrets;
+use IntelligenceCloud\Internal\ApiKey;
 use IntelligenceCloud\Internal\Dates;
 use IntelligenceCloud\Internal\Ids;
 use IntelligenceCloud\Internal\SpecTables;
@@ -47,6 +48,13 @@ use Psr\Http\Message\RequestInterface;
  * It does **not** check nested objects, rules that join several fields, or how the platform searches
  * and sorts; its data is simpler than the platform's. Run once against a test company before release.
  *
+ * **API keys.** `client(apiKey: FakeApi::FAKE_API_KEY)` builds a client that uses a key; it acts as the
+ * fake's reseller admin. Any key that passes the client's check works, except
+ * `FAKE_REVOKED_API_KEY`, which the fake answers with 401 API_KEY_INVALID, as the platform does for an
+ * expired or revoked key. Requests sent with a key to a route the platform never accepts with one
+ * (sign-in, sign-in codes, `/products`, `/connector-types`) get 403 API_KEY_NOT_ALLOWED; the client
+ * refuses the sign-in and sign-in code requests before sending.
+ *
  * **Supported surface** (everything else is internal and may change): the constructor, `client`,
  * `httpHandler`, `seedCustomer`, `seedCalls`, `$connectorOutcome`, `failNext`, `failWrite`,
  * `networkDown`, `rateLimit`, `expireAccessTokens`, the request log (`$requests`, `writes`,
@@ -56,6 +64,12 @@ use Psr\Http\Message\RequestInterface;
 final class FakeApi
 {
     public const CONNECTOR_OUTCOMES = ['active', 'connected', 'error', 'stuck'];
+    /** A fictional API key the fake accepts: the client built with it acts as a reseller admin. */
+    public const FAKE_API_KEY = 'icl_live_HJI6vuAifyVe_Ydfo058NlTElsVwqOIb6WRZnVRgHsLJa65oxgZnklfB_0s3z7Z';
+    /** A fictional API key the fake treats as revoked: every request gets 401 API_KEY_INVALID. */
+    public const FAKE_REVOKED_API_KEY = 'icl_live_000000000000_0000000000000000000000000000000000000000000_3x6H6V';
+    /** Routes the platform never accepts with an API key: [method, path pattern]. */
+    private const KEY_REFUSED = [['*', '#^/auth/#'], ['*', '#^/resellers/[^/]+/companies/mfa$#'], ['GET', '#^/products$#'], ['GET', '#^/connector-types$#']];
     /** Failures `failNext(network: …)` can produce. */
     public const SIGN_IN_OUTCOMES = ['mfa_required', 'password_expired', 'invalid_credentials'];
     public const NETWORK_FAILURES = ['connect', 'read_timeout', 'write_timeout', 'reused_timeout', 'undecodable'];
@@ -178,7 +192,8 @@ final class FakeApi
      * Insights Hub it sees follow their license and teams. Clients for the same person share that login's
      * sessions. Other named arguments go to the Client
      * constructor, for example `maskNumbers: false`. Waits (retries, connector checks) do not sleep
-     * unless you pass `sleeper`.
+     * unless you pass `sleeper`. With `apiKey` (for example `FakeApi::FAKE_API_KEY`) the client uses
+     * that key and acts as the fake's reseller admin; `$role` and `$asUser` are then not used.
      *
      * @param mixed ...$clientOptions
      */
@@ -209,11 +224,23 @@ final class FakeApi
         } else {
             $email = sprintf('%s.%d@example.com', $r === 'reseller_admin' ? 'admin' : 'user', count($this->logins) + 1);
         }
-        $this->logins[$email] = $r;
         $clientOptions += ['sleeper' => static function (float $seconds): void {
         }];
-        return new Client(...($clientOptions + ['email' => $email, 'password' => 'fake-password',
-            'httpClient' => new GuzzleClient(['handler' => HandlerStack::create($this->httpHandler())])]));
+        $http = new GuzzleClient(['handler' => HandlerStack::create($this->httpHandler())]);
+        if (isset($clientOptions['apiKey'])) {
+            if ($role !== null && $r !== 'reseller_admin' || $asUser !== null) {
+                throw new InvalidRequestError('A client with apiKey acts as the reseller admin: leave role and asUser out');
+            }
+            return new Client(...($clientOptions + ['httpClient' => $http]));
+        }
+        $this->logins[$email] = $r;
+        // The fake's own password clients do not repeat the client's deprecation warning to your tests.
+        set_error_handler(static fn (int $no, string $msg): bool => $msg === Client::PASSWORD_DEPRECATION, E_USER_DEPRECATED);
+        try {
+            return new Client(...($clientOptions + ['email' => $email, 'password' => 'fake-password', 'httpClient' => $http]));
+        } finally {
+            restore_error_handler();
+        }
     }
 
     /**
@@ -466,6 +493,8 @@ final class FakeApi
         $outcome = $this->connectorOutcome;
         $this->connectorOutcome = 'active';
         $seededPeople = [];
+        // The seed uses mfaOff on its own password login: its deprecation is not your code's.
+        set_error_handler(static fn (int $no, string $msg): bool => str_contains($msg, 'mfaOff is deprecated'), E_USER_DEPRECATED);
         try {
             $acc = $this->client('admin')->accounts;
             $teamSpec = static fn (int $i): TeamSpec => new TeamSpec(
@@ -511,6 +540,7 @@ final class FakeApi
             // the customer as it stands now (the layout read back includes the people's work)
             $cust = $acc->getCustomer($cust->companyId);
         } finally {
+            restore_error_handler();
             $this->connectorOutcome = $outcome;
         }
         $this->resetLog();
@@ -661,6 +691,22 @@ final class FakeApi
         } elseif ($opId === null) {
             return $this->done($rec, $this->error(501, 'NOT_IMPLEMENTED', "$method $path is not served by this fake"));
         }
+        $bearer = $req->getHeaderLine('Authorization');
+        $presented = str_starts_with($bearer, 'Bearer icl_') ? substr($bearer, 7) : null;
+        if ($presented !== null) {
+            if (!ApiKey::isValid($presented) || hash_equals(self::FAKE_REVOKED_API_KEY, $presented)) {
+                return $this->done($rec, $this->json(401, ['error' => ['code' => 'API_KEY_INVALID', 'message' => 'The API key cannot be used.']],
+                    ['WWW-Authenticate' => 'Bearer error="invalid_token"']));
+            }
+            foreach (self::KEY_REFUSED as [$m, $rx]) {
+                if (($m === '*' || $m === $method) && preg_match($rx, $path) === 1) {
+                    return $this->done($rec, $this->error(403, 'API_KEY_NOT_ALLOWED', 'API keys cannot be used for this request.'));
+                }
+            }
+            if ($method === 'PATCH' && preg_match('#^/companies/[^/]+$#', $path) === 1 && is_array($body) && array_key_exists('mfa_enforced', $body)) {
+                return $this->done($rec, $this->error(403, 'API_KEY_NOT_ALLOWED', 'API keys cannot be used for this request.'));
+            }
+        }
         if ($path === '/auth/login') {
             if ($failure !== null) {
                 return $this->failureResponse($failure, $req, null);
@@ -692,10 +738,13 @@ final class FakeApi
             return new Response(204);
         }
         $token = str_replace('Bearer ', '', $req->getHeaderLine('Authorization'));
-        if (!isset($this->access[$token])) {
+        if ($presented !== null) {
+            [$this->requestRole, $this->requestEmail] = ['reseller_admin', 'api-key-owner@example.com'];
+        } elseif (!isset($this->access[$token])) {
             return $this->done($rec, $this->error(401, 'UNAUTHORIZED', 'The access token is not valid'));
+        } else {
+            [$this->requestRole, $this->requestEmail] = $this->access[$token];
         }
-        [$this->requestRole, $this->requestEmail] = $this->access[$token];
         $failAfter = false;
         if ($failure !== null && $failure['network'] === null && $failure['after'] && (int) $failure['status'] !== 429) {
             $failAfter = true; // processed first, then the gateway fails (afterProcessing)
