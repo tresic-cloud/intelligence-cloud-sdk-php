@@ -53,7 +53,8 @@ use Psr\Http\Message\RequestInterface;
  * key: it acts as that user, conversation data included, as the platform does (with `asUser`, as that
  * seeded person). A key belongs to one login: building a client for someone else with a key already used
  * in this fake throws `InvalidRequestError`. A key no client was built with acts as the reseller admin.
- * `FakeApi::newApiKey()` makes a fresh key for each person. Any key that passes the client's check works, except
+ * `FakeApi::newApiKey()` makes a fresh key for each person. The key of a person who has been
+ * deactivated gets 401 API_KEY_INVALID, as on the platform. Any key that passes the client's check works, except
  * `FAKE_REVOKED_API_KEY`, which the fake answers with 401 API_KEY_INVALID, as the platform does for an
  * expired or revoked key. Requests sent with a key to a route the platform never accepts with one
  * (sign-in, sign-in codes, `/products`, `/connector-types`) get 403 API_KEY_NOT_ALLOWED; the client
@@ -277,6 +278,21 @@ final class FakeApi
             throw new InvalidRequestError('This API key belongs to another login in this fake: use a different key for each person');
         }
         $this->keyOwners[$hash] = $owner;
+    }
+
+    /** True when `$key` belongs to a seeded person who has since been deactivated: the platform refuses that key. */
+    private function keyOwnerDeactivated(string $key): bool
+    {
+        $owner = $this->keyOwners[hash('sha256', $key)] ?? null;
+        if ($owner === null || $owner[0] !== 'frontline_user') {
+            return false;
+        }
+        foreach ($this->users as $u) {
+            if ($u['email'] === $owner[1]) {
+                return ($u['status'] ?? null) === 'deactivated';
+            }
+        }
+        return false;
     }
 
     /**
@@ -749,7 +765,7 @@ final class FakeApi
         $bearer = $req->getHeaderLine('Authorization');
         $presented = str_starts_with($bearer, 'Bearer icl_') ? substr($bearer, 7) : null;
         if ($presented !== null) {
-            if (!ApiKey::isValid($presented) || hash_equals(self::FAKE_REVOKED_API_KEY, $presented)) {
+            if (!ApiKey::isValid($presented) || hash_equals(self::FAKE_REVOKED_API_KEY, $presented) || $this->keyOwnerDeactivated($presented)) {
                 return $this->done($rec, $this->json(401, ['error' => ['code' => 'API_KEY_INVALID', 'message' => 'The API key cannot be used.']],
                     ['WWW-Authenticate' => 'Bearer error="invalid_token"']));
             }
