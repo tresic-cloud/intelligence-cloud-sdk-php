@@ -145,6 +145,30 @@ final class FakeApiFrontlineKeyTest extends TestCase
         self::assertSame('frontline_user', self::rawMe($api, FakeApi::FAKE_API_KEY)['role']);
     }
 
+    public function testNewApiKeyMakesAFreshValidKeyForEachPerson(): void
+    {
+        $keys = [];
+        for ($i = 0; $i < 20; $i++) {
+            $k = FakeApi::newApiKey();
+            self::assertTrue(\IntelligenceCloud\Internal\ApiKey::isValid($k), $k);
+            self::assertStringStartsWith('icl_live_', $k);
+            self::assertNotContains($k, [FakeApi::FAKE_API_KEY, FakeApi::FAKE_REVOKED_API_KEY]);
+            $keys[] = $k;
+        }
+        self::assertCount(20, array_unique($keys));
+
+        $api = new FakeApi();
+        $s = $api->seedCustomer();
+        $api->seedCalls(4, $s->customer->teams[0]->locationId);
+        $user = $api->client(role: 'user', asUser: 'base.user11@example.com', apiKey: FakeApi::newApiKey());
+        $manager = $api->client(role: 'user', asUser: 'dana.cho@example.com', apiKey: FakeApi::newApiKey());
+        $admin = $api->client(apiKey: FakeApi::newApiKey());
+        self::assertCount(2, $user->conversations->calls());
+        self::assertCount(4, $manager->conversations->calls());
+        self::assertSame('reseller_admin', Client::unwrap($admin->account->getMe())['role']);
+        self::assertSame([], $api->authLog);
+    }
+
     public function testAKeyThatIsNotTextIsLeftToTheClient(): void
     {
         $api = new FakeApi();

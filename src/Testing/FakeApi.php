@@ -53,13 +53,13 @@ use Psr\Http\Message\RequestInterface;
  * key: it acts as that user, conversation data included, as the platform does (with `asUser`, as that
  * seeded person). A key belongs to one login: building a client for someone else with a key already used
  * in this fake throws `InvalidRequestError`. A key no client was built with acts as the reseller admin.
- * Any key that passes the client's check works, except
+ * `FakeApi::newApiKey()` makes a fresh key for each person. Any key that passes the client's check works, except
  * `FAKE_REVOKED_API_KEY`, which the fake answers with 401 API_KEY_INVALID, as the platform does for an
  * expired or revoked key. Requests sent with a key to a route the platform never accepts with one
  * (sign-in, sign-in codes, `/products`, `/connector-types`) get 403 API_KEY_NOT_ALLOWED; the client
  * refuses the sign-in and sign-in code requests before sending.
  *
- * **Supported surface** (everything else is internal and may change): the constructor, `client`,
+ * **Supported surface** (everything else is internal and may change): the constructor, `client`, `newApiKey`,
  * `httpHandler`, `seedCustomer`, `seedCalls`, `$connectorOutcome`, `failNext`, `failWrite`,
  * `networkDown`, `rateLimit`, `expireAccessTokens`, the request log (`$requests`, `writes`,
  * `writesSince`, `count`, `resetLog`, `authLog`) and the readers `products`, `numbers`,
@@ -277,6 +277,25 @@ final class FakeApi
             throw new InvalidRequestError('This API key belongs to another login in this fake: use a different key for each person');
         }
         $this->keyOwners[$hash] = $owner;
+    }
+
+    /**
+     * A fresh fictional API key that passes the client's check, different on every call, so each person
+     * in a test can have their own: `$api->client(role: 'user', asUser: $email, apiKey: FakeApi::newApiKey())`.
+     * The fake accepts it; it works nowhere else.
+     */
+    public static function newApiKey(): string
+    {
+        $alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+        $part = static function (int $n) use ($alphabet): string {
+            $out = '';
+            for ($i = 0; $i < $n; $i++) {
+                $out .= $alphabet[random_int(0, 61)];
+            }
+            return $out;
+        };
+        $body = 'icl_live_' . $part(12) . '_' . $part(43);
+        return $body . '_' . ApiKey::checksum($body);
     }
 
     /**
