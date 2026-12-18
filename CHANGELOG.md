@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+### What changed for callers
+
+Nothing breaks. Signed webhooks and the new webhook routes of the platform (IDB-2901). The routes are rolling
+out: until they are available on your platform they answer 404 (`NotFoundError`).
+
+- **`Webhooks::verify($body, $headers, $secret, tolerance: 300, now: null)`** checks a request's
+  [Standard Webhooks](https://www.standardwebhooks.com/) signature and returns its `webhook-id`, with no network
+  call. Give it the raw body (before any JSON decoding), the headers in any usual shape (`getallheaders()`,
+  `$_SERVER`, PSR-7 `getHeaders()`, Laravel `headers->all()`; names matched without regard to case) and the
+  webhook's `whsec_` secret, or a list of secrets while you switch to a new one. Any `v1` signature matching any
+  secret is accepted, compared with `hash_equals`; the timestamp must be within `tolerance` seconds (default
+  300) either way. Tested against the Standard Webhooks specification's vector and every case of the platform's
+  own signing library.
+- **New error `WebhookSignatureError`** (an `IntelligenceCloudError`; answer 401) with `$reason`:
+  `missing_headers`, `invalid_timestamp`, `timestamp_too_old`, `timestamp_too_new` or `no_matching_signature`.
+  A secret that is not `whsec_` + standard base64, no secret, or a tolerance under 1 second throws
+  `InvalidRequestError`. No message or trace contains the secret, a signature or the body (`#[\SensitiveParameter]`).
+- **Webhook methods on `$ic->webhooks`:** `listLocationWebhooks`, `createLocationWebhook` (its reply carries
+  `signing_secret` once), `getWebhook`, `updateWebhook`, `deleteWebhook`; signing secrets
+  `listWebhookSigningSecrets`, `createWebhookSigningSecret` (the previous secret keeps signing for 24 hours),
+  `getWebhookSigningSecret`; `testWebhook`; the delivery log `listWebhookDeliveries` (a `Page`; filters `status`,
+  `limit`, `cursor`) and `iterWebhookDeliveries`, `getWebhookDelivery` (with its attempts) and
+  `resendWebhookDelivery`. Webhook addresses are kept out of exception traces; a test send's error text is
+  reduced to its status, as for the other test endpoints. Webhook create, test sends and resends are never
+  retried after a 5xx or an unknown outcome. `createWebhookSigningSecret($webhookId, $idempotencyKey = null)`
+  sends an `Idempotency-Key` and is retried: when the API answers `409 SECRET_ALREADY_CREATED` (an earlier try
+  made the secret), it reads and returns that secret. `ConflictError::$location` carries the reply's
+  `Location` header.
+- **Deprecated:** `$ic->webhooks->getAfterCallWebhook`, `saveAfterCallWebhook`, `testAfterCallWebhook` and
+  `$ic->intelligence->getAfterCallWebhook`, `setAfterCallWebhook`, `testAfterCallWebhook`. They work as before;
+  the platform removes their routes (`/locations/{id}/after-call/automation`) no sooner than 5 April 2027 and
+  the SDK removes the methods in its next major version. The first call in a process raises one silenced
+  `E_USER_DEPRECATED` notice (`WebhooksApi::AFTER_CALL_DEPRECATION`), as password sign-in does.
+  `offboardCustomer` still pauses After Call webhooks through the old route, without the notice.
+- Receivers: the README ("Verify"), `examples/webhook_receiver.php` and the Laravel controller verify each
+  request once `IC_WEBHOOK_SECRET` is set (set it when your test send arrives signed). New
+  `examples/signed_webhooks.php`.
+- `FakeApi` does not serve the new routes yet: they answer 501 `NOT_IMPLEMENTED` there (an `ApiError`).
+
 ## 0.4.1 (2026-12-12)
 
 ### What changed for callers

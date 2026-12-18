@@ -10,6 +10,9 @@ namespace IntelligenceCloud\Exception;
  *
  * For an extension conflict the message is always EXTENSION_CONFLICT_MESSAGE and
  * `$extensions` lists the extensions that clashed. The API's own text is never passed on.
+ *
+ * `$location` is the reply's `Location` header when it has one: a repeated signing-secret create
+ * (`SECRET_ALREADY_CREATED`) names the secret the first request made there.
  */
 class ConflictError extends ApiError
 {
@@ -27,6 +30,7 @@ class ConflictError extends ApiError
         public readonly array $extensions = [],
         ?\Throwable $previous = null,
         bool $sdkText = false,
+        public readonly ?string $location = null,
     ) {
         parent::__construct($status, $errorCode, $message, $requestId, $operationId, $previous, $sdkText);
     }

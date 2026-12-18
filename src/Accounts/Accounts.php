@@ -2834,9 +2834,12 @@ final class Accounts
             $locs = $this->locations($cust);
             $run->step = 'webhooks';
             foreach ($locs as $t) {
-                $hook = $c->intelligence->getAfterCallWebhook($t->locationId) ?? [];
+                // The After Call automation route (deprecated for callers, not for this helper: the new
+                // webhook routes answer 404 until the platform turns them on), called directly so the
+                // caller sees no deprecation notice for the SDK's own use.
+                $hook = Client::unwrap($c->call('getAfterCallWebhook', ['locationId' => $t->locationId])) ?? [];
                 if (!empty($hook['webhook_url']) && !empty($hook['enabled'])) {
-                    $c->intelligence->setAfterCallWebhook($t->locationId, (string) $hook['webhook_url'], false);
+                    $c->call('saveAfterCallWebhook', ['locationId' => $t->locationId], [], ['webhook_url' => (string) $hook['webhook_url'], 'enabled' => false]);
                     $out['hooks'][] = $t->locationId;
                 }
                 if ($c->intelligence->getFirstAlertWebhook($t->locationId)) {
