@@ -31,6 +31,16 @@ final class IntelligenceAndWebhookTest extends TestCase
         self::assertSame(['POST /auth/login', 'GET /me'], $this->sent());
     }
 
+    public function testWrongLoginMessagesPointToTheUsersOwnKey(): void
+    {
+        $frontline = (new FrontlineRequiredError('reseller_admin'))->getMessage();
+        self::assertStringContainsString('role "reseller_admin"', $frontline);
+        self::assertStringContainsString("frontline user's own API key", $frontline);
+        self::assertStringNotContainsString('integration user', $frontline);
+        $user = (new \IntelligenceCloud\Exception\WrongLoginError('customer_admin', 'user'))->getMessage();
+        self::assertStringContainsString("person's own API key", $user);
+    }
+
     public function testSearchCallsMapsPhoneToSearchAndCachesWhoami(): void
     {
         $page = fn () => self::json(200, ['data' => ['summary' => ['total_calls' => 0], 'calls' => []], 'meta' => ['has_more' => false]]);
