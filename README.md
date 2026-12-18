@@ -429,7 +429,7 @@ One policy, the same in every SDK:
 
 | Situation | What the client does |
 |---|---|
-| Network failure (no connection, timeout) or 5xx on a read, update, delete, or user create (which carries an idempotency key, reused on every try) | Retries up to `maxRetries` (3) times with exponential backoff and jitter: about 0.5, 1 and 2 seconds plus up to half again |
+| Network failure (no connection, timeout) or 5xx on a read, update, delete, user create or signing-secret create (each carries an idempotency key, reused on every try) | Retries up to `maxRetries` (3) times with exponential backoff and jitter: about 0.5, 1 and 2 seconds plus up to half again |
 | Sign-in | Retried after a failure that provably never left (see the table below) and after a 5xx. A timeout or reset **after the request was sent** is not retried: it throws `NetworkError` with `$requestSent` true |
 | Token renewal | The refresh token is sent again **only** after a 429 (the server did not use it) or after a network failure that provably never left this machine (see the table below). Any other outcome (a 5xx, a timeout after the request left, an unreadable answer) may have used it: it is never resent, and the client signs in instead. Sending a used refresh token ends every session of that login |
 | Network failure or 5xx on any other create | Not retried: the error is thrown, so nothing is created twice |
@@ -510,7 +510,7 @@ IntelligenceCloudError
 │   │   └─ PasswordExpiredError
 │   ├─ ApiKeyNotAllowedError (403 API_KEY_NOT_ALLOWED: not available with an API key; $operation)
 │   ├─ NotFoundError (404: not found, or outside what this login can see)
-│   ├─ ConflictError (409: duplicate, already active or inactive, extension held elsewhere; $extensions)
+│   ├─ ConflictError (409: duplicate, already active or inactive, extension held elsewhere; $extensions, $location)
 │   ├─ ValidationError (400, 422)
 │   ├─ RateLimitError (429; $retryAfter in seconds)
 │   └─ NetworkError (status 0; $kind transport | timeout | decoding; $requestSent; the HTTP library's exception is not attached)
@@ -580,7 +580,7 @@ $admin->webhooks->deleteWebhook($webhookId);                          // its sec
 | `updateWebhook($webhookId, $body)` | `PATCH /webhooks/{id}` | Any of the four fields |
 | `deleteWebhook($webhookId)` | `DELETE /webhooks/{id}` | Returns null |
 | `listWebhookSigningSecrets($webhookId)` | `GET /webhooks/{id}/signing-secrets` | `id`, `last4`, `created_via`, `created_at`, `expires_at`; never a value |
-| `createWebhookSigningSecret($webhookId)` | `POST /webhooks/{id}/signing-secrets` | A new secret that signs at once; `previous` keeps signing until its `expires_at` (24 hours). At most 5 an hour per webhook (`RateLimitError`) |
+| `createWebhookSigningSecret($webhookId, $idempotencyKey = null)` | `POST /webhooks/{id}/signing-secrets` | A new secret that signs at once; `previous` keeps signing until its `expires_at` (24 hours). At most 5 an hour per webhook (`RateLimitError`). Sends an `Idempotency-Key` and is retried (see below) |
 | `getWebhookSigningSecret($webhookId, $secretId)` | `GET /webhooks/{id}/signing-secrets/{secretId}` | The value as `signing_secret`. Audited; at most 20 views an hour per webhook |
 | `testWebhook($webhookId)` | `POST /webhooks/{id}/test-deliveries` | One test send, signed like a real one; one per webhook every 10 seconds. 503 `SIGNING_UNAVAILABLE` when nothing could be signed |
 | `listWebhookDeliveries($webhookId, $filters)` / `iterWebhookDeliveries` | `GET /webhooks/{id}/deliveries` | A `Page`, newest first. Filters `status` (`waiting`, `sending`, `delivered`, `failed`, `cancelled`), `limit` (1 to 100, default 20), `cursor` |
@@ -592,6 +592,14 @@ admin login (location admins for their own locations). Frontline and reseller su
 webhook outside your login's reach, or one that does not exist, is a `NotFoundError`. These routes are
 rolling out: until they are available on your platform they answer 404, and the After Call methods below
 keep working.
+
+`createLocationWebhook`, `testWebhook` and `resendWebhookDelivery` are never repeated after a 5xx or a lost
+answer (reads, updates and deletes are, as described under [Retries](#retries)); read the webhook or the
+delivery log before you try again. `createWebhookSigningSecret` sends an `Idempotency-Key` (pass
+`$idempotencyKey` to choose it) and is retried like user create. If an earlier try already made the secret
+and only its answer was lost, the API answers `409 SECRET_ALREADY_CREATED` with the secret's address; the SDK
+then reads that secret (an audited view) and returns it, without `previous`. Any other 409 is thrown as
+`ConflictError`, whose `$location` holds the `Location` header when there is one.
 
 **Deprecated:** `$ic->webhooks->getAfterCallWebhook`, `saveAfterCallWebhook`, `testAfterCallWebhook` and
 `$ic->intelligence->getAfterCallWebhook`, `setAfterCallWebhook`, `testAfterCallWebhook` (the

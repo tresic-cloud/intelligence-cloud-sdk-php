@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace IntelligenceCloud\Api;
 
 use IntelligenceCloud\Api\Generated\WebhooksApiBase;
+use IntelligenceCloud\Client;
+use IntelligenceCloud\Exception\ConflictError;
 
 /**
  * Webhooks operations. Method names are the spec's operationIds.
@@ -81,6 +83,34 @@ final class WebhooksApi extends WebhooksApiBase
     }
 
     /**
+     * Create a new signing secret. `POST /webhooks/{webhookId}/signing-secrets`. The previous secret
+     * keeps signing for 24 hours. Always sends an Idempotency-Key (a new UUID unless you pass one),
+     * reused on retries, so a network failure or 5xx is retried without making a second secret.
+     *
+     * If the API answers that this key already made a secret (409 `SECRET_ALREADY_CREATED`: an
+     * earlier try made it and its reply was lost), the SDK reads that secret at the address the API
+     * names in `Location` and returns it. That reply has no `previous`. Reading a secret is audited
+     * and rate-limited like any view. Any other 409 is thrown as ConflictError.
+     *
+     * @return array<string,mixed>|null
+     */
+    public function createWebhookSigningSecret(string $webhookId, ?string $idempotencyKey = null): ?array
+    {
+        $key = $idempotencyKey ?? Client::uuid4();
+        try {
+            return $this->c->call('createWebhookSigningSecret', ['webhookId' => $webhookId], [], null, [
+                'headers' => ['Idempotency-Key' => $key],
+            ]);
+        } catch (ConflictError $e) {
+            $secretId = $e->errorCode === 'SECRET_ALREADY_CREATED' ? self::secretIdFromLocation($e->location) : null;
+            if ($secretId === null) {
+                throw $e;
+            }
+            return $this->getWebhookSigningSecret($webhookId, $secretId);
+        }
+    }
+
+    /**
      * Change a webhook. `PATCH /webhooks/{webhookId}`: `url`, `events`, `enabled`,
      * `receiver_drops_duplicates`; a field left out is kept. The URL is kept out of exception traces.
      *
@@ -98,6 +128,20 @@ final class WebhooksApi extends WebhooksApiBase
     public static function resetDeprecationNoticeForTests(): void
     {
         self::$afterCallWarned = false;
+    }
+
+    /** The secret id at the end of `.../signing-secrets/{secretId}`, or null for any other address. */
+    private static function secretIdFromLocation(?string $location): ?string
+    {
+        if ($location === null || $location === '') {
+            return null;
+        }
+        $parts = explode('/', rtrim(explode('?', $location, 2)[0], '/'));
+        $n = count($parts);
+        if ($n < 2 || $parts[$n - 2] !== 'signing-secrets' || $parts[$n - 1] === '') {
+            return null;
+        }
+        return rawurldecode($parts[$n - 1]);
     }
 
     /**

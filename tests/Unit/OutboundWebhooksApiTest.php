@@ -211,18 +211,110 @@ final class OutboundWebhooksApiTest extends TestCase
         self::assertSame(['GET /webhooks/' . self::HOOK . '/signing-secrets/' . self::SECRET_ID], array_slice($this->sent(), 1));
     }
 
-    public function testSecretCreationIsNotRetriedAfterA5xx(): void
+    /** @return array<string,mixed> */
+    private static function createdSecret(): array
     {
-        // A create that may have happened is never sent twice (it would replace the secret again).
-        $ic = $this->scripted([self::login(), self::error(503, 'SIGNING_UNAVAILABLE', 'The signing secret store is unavailable. Try again shortly.')]);
+        return [
+            'id' => self::SECRET_ID, 'signing_secret' => self::VALUE, 'last4' => 'LaSw', 'created_via' => 'api',
+            'created_at' => '2026-12-18T09:00:00Z', 'expires_at' => null, 'previous' => null,
+        ];
+    }
+
+    private static function alreadyCreated(): \GuzzleHttp\Psr7\Response
+    {
+        return self::json(409, ['error' => [
+            'code' => 'SECRET_ALREADY_CREATED',
+            'message' => 'A signing secret was already created for this Idempotency-Key. Its value is shown only once; view it at the address in the Location header.',
+        ]], ['Location' => '/api/v1/webhooks/' . self::HOOK . '/signing-secrets/' . self::SECRET_ID, 'Cache-Control' => 'no-store']);
+    }
+
+    public function testCreatingASecretSendsAnIdempotencyKey(): void
+    {
+        $ic = $this->scripted([self::login(), self::json(201, ['data' => self::createdSecret()]), self::json(201, ['data' => self::createdSecret()])]);
+        $ic->webhooks->createWebhookSigningSecret(self::HOOK);
+        $ic->webhooks->createWebhookSigningSecret(self::HOOK, 'my-key-1');
+        self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $this->request(1)->getHeaderLine('Idempotency-Key'));
+        self::assertSame('my-key-1', $this->request(2)->getHeaderLine('Idempotency-Key'));
+    }
+
+    public function testCreatingASecretRetriesA5xxWithTheSameKey(): void
+    {
+        // The request carries an Idempotency-Key, so the API never makes a second secret for it.
+        $ic = $this->scripted([self::login(), new \GuzzleHttp\Psr7\Response(502), self::json(201, ['data' => self::createdSecret()])]);
+        $out = $ic->webhooks->createWebhookSigningSecret(self::HOOK);
+        self::assertSame(self::VALUE, $out['data']['signing_secret']);
+        self::assertSame(['POST /webhooks/' . self::HOOK . '/signing-secrets', 'POST /webhooks/' . self::HOOK . '/signing-secrets'], array_slice($this->sent(), 1));
+        $k1 = $this->request(1)->getHeaderLine('Idempotency-Key');
+        self::assertNotSame('', $k1);
+        self::assertSame($k1, $this->request(2)->getHeaderLine('Idempotency-Key'));
+    }
+
+    public function testCreatingASecretRetriesANetworkFailureWithTheSameKey(): void
+    {
+        $ic = $this->scripted([
+            self::login(),
+            new \GuzzleHttp\Exception\ConnectException('connection refused', new \GuzzleHttp\Psr7\Request('POST', '/')),
+            self::json(201, ['data' => self::createdSecret()]),
+        ]);
+        self::assertSame(self::SECRET_ID, $ic->webhooks->createWebhookSigningSecret(self::HOOK)['data']['id']);
+        self::assertCount(3, $this->history);
+        self::assertSame($this->request(1)->getHeaderLine('Idempotency-Key'), $this->request(2)->getHeaderLine('Idempotency-Key'));
+    }
+
+    public function testARetryTheApiAlreadyAnsweredReturnsTheSecretItMade(): void
+    {
+        // The first try made the secret but its reply was lost (here a 502); the retry gets 409
+        // SECRET_ALREADY_CREATED, so the SDK reads the secret at the Location the API names.
+        $viewed = ['id' => self::SECRET_ID, 'signing_secret' => self::VALUE, 'last4' => 'LaSw', 'created_via' => 'api', 'created_at' => '2026-12-18T09:00:00Z', 'expires_at' => null];
+        $ic = $this->scripted([self::login(), new \GuzzleHttp\Psr7\Response(502), self::alreadyCreated(), self::json(200, ['data' => $viewed])]);
+        $out = $ic->webhooks->createWebhookSigningSecret(self::HOOK);
+        self::assertSame(self::SECRET_ID, $out['data']['id']);
+        self::assertSame(self::VALUE, $out['data']['signing_secret']);
+        self::assertSame('GET /webhooks/' . self::HOOK . '/signing-secrets/' . self::SECRET_ID, $this->sent()[3]);
+        self::assertCount(4, $this->history);
+    }
+
+    public function testOtherConflictsOnSecretCreateAreRaised(): void
+    {
+        $ic = $this->scripted([self::login(), self::json(409, ['error' => 'request is already in progress'])]);
         try {
             $ic->webhooks->createWebhookSigningSecret(self::HOOK);
-            self::fail('expected an ApiError');
-        } catch (\IntelligenceCloud\Exception\ApiError $e) {
-            self::assertSame(503, $e->status);
-            self::assertSame('SIGNING_UNAVAILABLE', $e->errorCode);
+            self::fail('expected ConflictError');
+        } catch (ConflictError $e) {
+            self::assertSame(409, $e->status);
+            self::assertNull($e->errorCode);
+            self::assertNull($e->location);
+        }
+        self::assertCount(2, $this->history, 'nothing is read after an in-progress conflict');
+    }
+
+    public function testAnAlreadyCreatedConflictWithoutASecretAddressIsRaised(): void
+    {
+        $ic = $this->scripted([self::login(), self::json(409, ['error' => ['code' => 'SECRET_ALREADY_CREATED', 'message' => 'm']], ['Location' => '/api/v1/webhooks/' . self::HOOK])]);
+        try {
+            $ic->webhooks->createWebhookSigningSecret(self::HOOK);
+            self::fail('expected ConflictError');
+        } catch (ConflictError $e) {
+            self::assertSame('SECRET_ALREADY_CREATED', $e->errorCode);
         }
         self::assertCount(2, $this->history);
+    }
+
+    public function testAConflictKeepsTheLocationHeader(): void
+    {
+        $ic = $this->scripted([self::login(), self::alreadyCreated(), self::error(404, 'NOT_FOUND', 'gone'), self::alreadyCreated()]);
+        try {
+            $ic->webhooks->createWebhookSigningSecret(self::HOOK);
+            self::fail('expected NotFoundError');
+        } catch (NotFoundError) {
+            self::assertTrue(true);
+        }
+        try {
+            $ic->call('createWebhookSigningSecret', ['webhookId' => self::HOOK]);
+            self::fail('expected ConflictError');
+        } catch (ConflictError $e) {
+            self::assertSame('/api/v1/webhooks/' . self::HOOK . '/signing-secrets/' . self::SECRET_ID, $e->location);
+        }
     }
 
     public function testSecretLimitsAreRateLimitErrors(): void
@@ -325,6 +417,8 @@ final class OutboundWebhooksApiTest extends TestCase
 
     public function testResendIsNotRetriedAfterA5xx(): void
     {
+        // Webhook create, the test send and resend are sent once. Creating a signing secret carries
+        // an Idempotency-Key, so it is retried (see the signing secret tests above).
         $ic = $this->scripted([self::login(), self::error(500, 'INTERNAL_ERROR', 'boom')]);
         try {
             $ic->webhooks->resendWebhookDelivery(self::HOOK, self::DELIVERY);

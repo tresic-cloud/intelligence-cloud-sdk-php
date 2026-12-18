@@ -25,8 +25,11 @@ out: until they are available on your platform they answer 404 (`NotFoundError`)
   `getWebhookSigningSecret`; `testWebhook`; the delivery log `listWebhookDeliveries` (a `Page`; filters `status`,
   `limit`, `cursor`) and `iterWebhookDeliveries`, `getWebhookDelivery` (with its attempts) and
   `resendWebhookDelivery`. Webhook addresses are kept out of exception traces; a test send's error text is
-  reduced to its status, as for the other test endpoints. Creates, test sends and resends are never retried
-  after a 5xx or an unknown outcome.
+  reduced to its status, as for the other test endpoints. Webhook create, test sends and resends are never
+  retried after a 5xx or an unknown outcome. `createWebhookSigningSecret($webhookId, $idempotencyKey = null)`
+  sends an `Idempotency-Key` and is retried: when the API answers `409 SECRET_ALREADY_CREATED` (an earlier try
+  made the secret), it reads and returns that secret. `ConflictError::$location` carries the reply's
+  `Location` header.
 - **Deprecated:** `$ic->webhooks->getAfterCallWebhook`, `saveAfterCallWebhook`, `testAfterCallWebhook` and
   `$ic->intelligence->getAfterCallWebhook`, `setAfterCallWebhook`, `testAfterCallWebhook`. They work as before;
   the platform removes their routes (`/locations/{id}/after-call/automation`) no sooner than 5 April 2027 and
