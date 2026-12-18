@@ -53,8 +53,9 @@ use Psr\Http\Message\RequestInterface;
  * key: it acts as that user, conversation data included, as the platform does (with `asUser`, as that
  * seeded person). A key belongs to one login: building a client for someone else with a key already used
  * in this fake throws `InvalidRequestError`. A key no client was built with acts as the reseller admin.
- * `FakeApi::newApiKey()` makes a fresh key for each person. The key of a person who has been
- * deactivated gets 401 API_KEY_INVALID, as on the platform. Any key that passes the client's check works, except
+ * `FakeApi::newApiKey()` makes a fresh key for each person. Deactivating a person revokes their keys
+ * for good (reactivating does not bring them back), and deactivating a company revokes every key of its
+ * people: the next request gets 401 API_KEY_INVALID, as on the platform. Any key that passes the client's check works, except
  * `FAKE_REVOKED_API_KEY`, which the fake answers with 401 API_KEY_INVALID, as the platform does for an
  * expired or revoked key. Requests sent with a key to a route the platform never accepts with one
  * (sign-in, sign-in codes, `/products`, `/connector-types`) get 403 API_KEY_NOT_ALLOWED; the client
@@ -150,6 +151,8 @@ final class FakeApi
     private array $logins = [];
     /** @var array<string,array{0:string,1:string}> SHA-256 of a key => role, email (the key itself is never kept) */
     private array $keyOwners = [];
+    /** @var array<string,string> SHA-256 of a revoked key => reason (owner_deactivated, company_deactivated); never brought back */
+    private array $revokedKeys = [];
     private int $tokenN = 0;
     private string $requestRole;
     private ?string $requestEmail = null;
@@ -217,7 +220,7 @@ final class FakeApi
         }
         $r = $role !== null ? (self::ROLES[$role] ?? $role) : $this->role;
         if ($asUser !== null) {
-            if ($r !== 'frontline_user') {
+            if ($r !== 'frontline_user' || isset($clientOptions['apiKey']) && $role === null) {
                 throw new InvalidRequestError('asUser needs role: "user"');
             }
             $found = null;
@@ -240,8 +243,9 @@ final class FakeApi
         }];
         $http = new GuzzleClient(['handler' => HandlerStack::create($this->httpHandler())]);
         if (isset($clientOptions['apiKey'])) {
+            $client = new Client(...($clientOptions + ['httpClient' => $http])); // a key the Client refuses is never recorded
             $this->bindKey($clientOptions['apiKey'], $role === null ? 'reseller_admin' : $r, $email);
-            return new Client(...($clientOptions + ['httpClient' => $http]));
+            return $client;
         }
         $this->logins[$email] = $r;
         // The fake's own password clients do not repeat the client's deprecation warning to your tests.
@@ -258,11 +262,8 @@ final class FakeApi
      * a new generic login when `$email` is null). Only a SHA-256 of the key is kept. A key that already
      * belongs to someone else in this fake is refused, without the key in the message.
      */
-    private function bindKey(mixed $key, string $role, ?string $email): void
+    private function bindKey(string $key, string $role, ?string $email): void
     {
-        if (!is_string($key)) {
-            return; // the Client refuses it with its own message
-        }
         $hash = hash('sha256', $key);
         $known = $this->keyOwners[$hash] ?? null;
         if ($role === 'reseller_admin') {
@@ -275,24 +276,28 @@ final class FakeApi
             $owner = [$role, sprintf('key-user.%d@example.com', count($this->keyOwners) + 1)];
         }
         if ($known !== null && $known !== $owner) {
-            throw new InvalidRequestError('This API key belongs to another login in this fake: use a different key for each person');
+            throw new InvalidRequestError('This API key already belongs to another login in this fake; use FakeApi::newApiKey() for a second one.');
         }
         $this->keyOwners[$hash] = $owner;
     }
 
-    /** True when `$key` belongs to a seeded person who has since been deactivated: the platform refuses that key. */
-    private function keyOwnerDeactivated(string $key): bool
+    /**
+     * Revoke for good every key bound to a seeded person who matches `$whose` (given the person's record),
+     * as the platform does when it deactivates the person (owner_deactivated) or their company
+     * (company_deactivated). Reactivating does not bring a key back.
+     */
+    private function revokeKeys(string $reason, \Closure $whose): void
     {
-        $owner = $this->keyOwners[hash('sha256', $key)] ?? null;
-        if ($owner === null || $owner[0] !== 'frontline_user') {
-            return false;
-        }
-        foreach ($this->users as $u) {
-            if ($u['email'] === $owner[1]) {
-                return ($u['status'] ?? null) === 'deactivated';
+        foreach ($this->keyOwners as $hash => [$role, $email]) {
+            if ($role !== 'frontline_user' || isset($this->revokedKeys[$hash])) {
+                continue;
+            }
+            foreach ($this->users as $u) {
+                if ($u['email'] === $email && $whose($u)) {
+                    $this->revokedKeys[$hash] = $reason;
+                }
             }
         }
-        return false;
     }
 
     /**
@@ -765,7 +770,7 @@ final class FakeApi
         $bearer = $req->getHeaderLine('Authorization');
         $presented = str_starts_with($bearer, 'Bearer icl_') ? substr($bearer, 7) : null;
         if ($presented !== null) {
-            if (!ApiKey::isValid($presented) || hash_equals(self::FAKE_REVOKED_API_KEY, $presented) || $this->keyOwnerDeactivated($presented)) {
+            if (!ApiKey::isValid($presented) || hash_equals(self::FAKE_REVOKED_API_KEY, $presented) || isset($this->revokedKeys[hash('sha256', $presented)])) {
                 return $this->done($rec, $this->json(401, ['error' => ['code' => 'API_KEY_INVALID', 'message' => 'The API key cannot be used.']],
                     ['WWW-Authenticate' => 'Bearer error="invalid_token"']));
             }
@@ -1278,6 +1283,7 @@ final class FakeApi
                 return $conflict('Company is already inactive');
             }
             $api->companies[$cid]['is_active'] = false;
+            $api->revokeKeys('company_deactivated', static fn (array $u): bool => $u['company_id'] === $cid);
             return [200, self::res('company', $api->companies[$cid])];
         });
         $this->route('POST', '/companies/([^/]+)/reactivate', function ($req, $body, $q, $cid) use ($api, $notFound) {
@@ -1550,6 +1556,7 @@ final class FakeApi
                 return $conflict('User is already deactivated');
             }
             $api->users[$uid]['status'] = 'deactivated';
+            $api->revokeKeys('owner_deactivated', static fn (array $u): bool => $u['id'] === $uid);
             return $getUser($uid);
         });
         $this->route('POST', '/companies/([^/]+)/users/([^/]+)/resend-invitation', function ($req, $body, $q, $cid, $uid) use ($api, $conflict, $notFound) {

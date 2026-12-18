@@ -15,8 +15,8 @@ class FrontlineRequiredError extends WrongLoginError
     {
         parent::__construct($role, 'user');
         $this->message = sprintf(
-            'This login has role "%s". Conversation data needs a frontline_user login, such as that person\'s own '
-            . 'API key; admin logins get empty lists.',
+            'This login has role "%s". Conversation data (calls, alerts, tasks, insights) needs a frontline_user login, '
+            . 'such as a frontline user\'s own API key; admin logins get empty lists.',
             $role ?? 'unknown',
         );
     }
