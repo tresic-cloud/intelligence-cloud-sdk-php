@@ -49,7 +49,11 @@ use Psr\Http\Message\RequestInterface;
  * and sorts; its data is simpler than the platform's. Run once against a test company before release.
  *
  * **API keys.** `client(apiKey: FakeApi::FAKE_API_KEY)` builds a client that uses a key; it acts as the
- * fake's reseller admin. Any key that passes the client's check works, except
+ * fake's reseller admin. `client(role: 'user', apiKey: ...)` builds a client with a frontline user's own
+ * key: it acts as that user, conversation data included, as the platform does (with `asUser`, as that
+ * seeded person). A key belongs to one login: building a client for someone else with a key already used
+ * in this fake throws `InvalidRequestError`. A key no client was built with acts as the reseller admin.
+ * Any key that passes the client's check works, except
  * `FAKE_REVOKED_API_KEY`, which the fake answers with 401 API_KEY_INVALID, as the platform does for an
  * expired or revoked key. Requests sent with a key to a route the platform never accepts with one
  * (sign-in, sign-in codes, `/products`, `/connector-types`) get 403 API_KEY_NOT_ALLOWED; the client
@@ -143,6 +147,8 @@ final class FakeApi
     private array $usedRefresh = [];
     /** @var array<string,string> email => role */
     private array $logins = [];
+    /** @var array<string,array{0:string,1:string}> SHA-256 of a key => role, email (the key itself is never kept) */
+    private array $keyOwners = [];
     private int $tokenN = 0;
     private string $requestRole;
     private ?string $requestEmail = null;
@@ -193,7 +199,10 @@ final class FakeApi
      * sessions. Other named arguments go to the Client
      * constructor, for example `maskNumbers: false`. Waits (retries, connector checks) do not sleep
      * unless you pass `sleeper`. With `apiKey` (for example `FakeApi::FAKE_API_KEY`) the client uses
-     * that key and acts as the fake's reseller admin; `$role` and `$asUser` are then not used.
+     * that key and never signs in: without a role, or with role "admin", it acts as the fake's reseller
+     * admin; with role "user" it is that frontline user's own key and acts as them, conversation data
+     * included (with `$asUser`, as that seeded person). A key belongs to one login: a key already used
+     * here for someone else throws InvalidRequestError.
      *
      * @param mixed ...$clientOptions
      */
@@ -221,6 +230,8 @@ final class FakeApi
                 throw new InvalidRequestError('asUser: the user id or email of a person seedCustomer created');
             }
             $email = $found['email'];
+        } elseif (isset($clientOptions['apiKey'])) {
+            $email = null; // decided by the key below
         } else {
             $email = sprintf('%s.%d@example.com', $r === 'reseller_admin' ? 'admin' : 'user', count($this->logins) + 1);
         }
@@ -228,9 +239,7 @@ final class FakeApi
         }];
         $http = new GuzzleClient(['handler' => HandlerStack::create($this->httpHandler())]);
         if (isset($clientOptions['apiKey'])) {
-            if ($role !== null && $r !== 'reseller_admin' || $asUser !== null) {
-                throw new InvalidRequestError('A client with apiKey acts as the reseller admin: leave role and asUser out');
-            }
+            $this->bindKey($clientOptions['apiKey'], $role === null ? 'reseller_admin' : $r, $email);
             return new Client(...($clientOptions + ['httpClient' => $http]));
         }
         $this->logins[$email] = $r;
@@ -241,6 +250,33 @@ final class FakeApi
         } finally {
             restore_error_handler();
         }
+    }
+
+    /**
+     * Record who `$key` belongs to: the reseller admin, or a frontline user (a seeded person's email, or
+     * a new generic login when `$email` is null). Only a SHA-256 of the key is kept. A key that already
+     * belongs to someone else in this fake is refused, without the key in the message.
+     */
+    private function bindKey(mixed $key, string $role, ?string $email): void
+    {
+        if (!is_string($key)) {
+            return; // the Client refuses it with its own message
+        }
+        $hash = hash('sha256', $key);
+        $known = $this->keyOwners[$hash] ?? null;
+        if ($role === 'reseller_admin') {
+            $owner = ['reseller_admin', 'api-key-owner@example.com'];
+        } elseif ($email !== null) {
+            $owner = [$role, $email];
+        } elseif ($known !== null && $known[0] === $role && str_starts_with($known[1], 'key-user.')) {
+            $owner = $known; // the same generic frontline key again
+        } else {
+            $owner = [$role, sprintf('key-user.%d@example.com', count($this->keyOwners) + 1)];
+        }
+        if ($known !== null && $known !== $owner) {
+            throw new InvalidRequestError('This API key belongs to another login in this fake: use a different key for each person');
+        }
+        $this->keyOwners[$hash] = $owner;
     }
 
     /**
@@ -739,7 +775,7 @@ final class FakeApi
         }
         $token = str_replace('Bearer ', '', $req->getHeaderLine('Authorization'));
         if ($presented !== null) {
-            [$this->requestRole, $this->requestEmail] = ['reseller_admin', 'api-key-owner@example.com'];
+            [$this->requestRole, $this->requestEmail] = $this->keyOwners[hash('sha256', $presented)] ?? ['reseller_admin', 'api-key-owner@example.com'];
         } elseif (!isset($this->access[$token])) {
             return $this->done($rec, $this->error(401, 'UNAUTHORIZED', 'The access token is not valid'));
         } else {

@@ -136,6 +136,22 @@ final class FakeApiFrontlineKeyTest extends TestCase
         $api2->client(role: 'user', apiKey: FakeApi::FAKE_API_KEY);
     }
 
+    public function testTheSameGenericFrontlineKeyCanBuildMoreClients(): void
+    {
+        $api = new FakeApi();
+        $one = $api->client(role: 'user', apiKey: FakeApi::FAKE_API_KEY);
+        $two = $api->client(role: 'user', apiKey: FakeApi::FAKE_API_KEY);
+        self::assertSame(Client::unwrap($one->account->getMe())['role'], Client::unwrap($two->account->getMe())['role']);
+        self::assertSame('frontline_user', self::rawMe($api, FakeApi::FAKE_API_KEY)['role']);
+    }
+
+    public function testAKeyThatIsNotTextIsLeftToTheClient(): void
+    {
+        $api = new FakeApi();
+        $this->expectException(\TypeError::class);
+        $api->client(role: 'user', apiKey: 42);
+    }
+
     public function testAsUserStillNeedsTheUserRoleWithAKey(): void
     {
         $api = new FakeApi();
