@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### What changed for callers
+
+- **Frontline users' own API keys.** A frontline user creates their own key on the web app's API Keys page. The key acts exactly as that user does, conversation data included, so `$ic->conversations` and `$ic->intelligence` work with `new Client(apiKey: ...)` and need no password. Admin and reseller keys still get no conversation data (`FrontlineRequiredError`, `WrongLoginError`). No SDK code change was needed: both layers decide by the role `GET /me` returns.
+- **Testing:** `FakeApi::client(role: 'user', apiKey: ...)` acts as a frontline user's own key (with `asUser:`, as that seeded person); `client(apiKey: ...)` without `role: 'user'` still acts as the reseller admin. `asUser:` on a key client needs `role: 'user'`, whatever the fake's default role; without it the client throws `InvalidRequestError`. A key belongs to one login in a fake: a key used for someone else throws `InvalidRequestError` ("This API key already belongs to another login in this fake; use FakeApi::newApiKey() for a second one."). As on the platform, deactivating a person revokes their keys for good (reactivating does not bring them back), and deactivating a company revokes every key of its people: the next request gets 401 `API_KEY_INVALID`. New `FakeApi::newApiKey()` makes a fresh valid key, so each person in a test can have their own.
+- **Messages, the same in the three SDKs:** `FrontlineRequiredError`: "This login has role "X". Conversation data (calls, alerts, tasks, insights) needs a frontline_user login, such as a frontline user's own API key; admin logins get empty lists." `WrongLoginError` for the conversation helpers: "This login has role "X". Conversation helpers need a user login: a frontline user's own API key (the person whose calls, tasks and alerts you want), or their sign-in." `WrongLoginError` for the account helpers: "This login has role "X". Account helpers need an administrator login: create the client with an administrator's API key." (it used to say email and password). The README, docblocks and the conversation examples (`my_day.php`, `search_calls.php`, `nightly_catch_up.php`, `first_alert_webhook_receiver.php`) use the user's own key from `IC_USER_API_KEY`; the examples fall back to `IC_USER_EMAIL` and `IC_USER_PASSWORD` (deprecated) when it is not set, and with neither they stop with "Set IC_USER_API_KEY (a frontline user's own API key)".
+- Email and password sign-in is unchanged: still deprecated, retired on 31 March 2027.
+
 ## 0.4.1 (2026-12-12)
 
 ### What changed for callers
