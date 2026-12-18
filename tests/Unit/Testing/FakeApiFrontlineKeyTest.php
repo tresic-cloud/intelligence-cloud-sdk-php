@@ -204,6 +204,34 @@ final class FakeApiFrontlineKeyTest extends TestCase
         }
     }
 
+    public function testTheKeyOfADeactivatedPersonIsRefused(): void
+    {
+        $api = new FakeApi();
+        $s = $api->seedCustomer();
+        $person = $s->people[0];
+        foreach ($s->people as $p) {
+            if ($p->email === 'base.user11@example.com') {
+                $person = $p;
+            }
+        }
+        $key = FakeApi::newApiKey();
+        $ic = $api->client(role: 'user', asUser: $person->email, apiKey: $key);
+        self::assertSame($person->email, $ic->conversations->me()->email);
+        $other = $api->client(role: 'user', asUser: 'dana.cho@example.com', apiKey: FakeApi::newApiKey());
+
+        $api->client(apiKey: FakeApi::newApiKey())->users->deactivateCompanyUser($s->companyId, $person->userId);
+
+        $after = $api->client(role: 'user', asUser: $person->email, apiKey: $key); // a fresh client: nothing cached
+        try {
+            $after->account->getMe();
+            self::fail('accepted');
+        } catch (AuthError $e) {
+            self::assertSame('API_KEY_INVALID', $e->errorCode);
+            self::assertSame(401, $e->status);
+        }
+        self::assertSame('dana.cho@example.com', $other->conversations->me()->email); // others' keys still work
+    }
+
     public function testTheFakeKeepsNoKeyInItsDebugOutput(): void
     {
         $api = new FakeApi();

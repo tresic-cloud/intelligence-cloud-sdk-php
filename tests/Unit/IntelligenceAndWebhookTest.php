@@ -33,12 +33,21 @@ final class IntelligenceAndWebhookTest extends TestCase
 
     public function testWrongLoginMessagesPointToTheUsersOwnKey(): void
     {
-        $frontline = (new FrontlineRequiredError('reseller_admin'))->getMessage();
-        self::assertStringContainsString('role "reseller_admin"', $frontline);
-        self::assertStringContainsString("frontline user's own API key", $frontline);
-        self::assertStringNotContainsString('integration user', $frontline);
-        $user = (new \IntelligenceCloud\Exception\WrongLoginError('customer_admin', 'user'))->getMessage();
-        self::assertStringContainsString("person's own API key", $user);
+        self::assertSame(
+            'This login has role "reseller_admin". Conversation data needs a frontline_user login, such as that '
+            . "person's own API key; admin logins get empty lists.",
+            (new FrontlineRequiredError('reseller_admin'))->getMessage(),
+        );
+        self::assertSame(
+            'This login has role "customer_admin". Conversation helpers need a user login: the person\'s own API key '
+            . '(the person whose calls, tasks and alerts you want), or their sign-in.',
+            (new \IntelligenceCloud\Exception\WrongLoginError('customer_admin', 'user'))->getMessage(),
+        );
+        self::assertSame( // the account-helper message stays as it is
+            'This login has role "frontline_user". Account helpers need an administrator login: create the client with '
+            . "an administrator's email and password.",
+            (new \IntelligenceCloud\Exception\WrongLoginError('frontline_user', 'admin'))->getMessage(),
+        );
     }
 
     public function testSearchCallsMapsPhoneToSearchAndCachesWhoami(): void
