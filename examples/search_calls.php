@@ -14,9 +14,15 @@ use IntelligenceCloud\Client;
 
 // The frontline user's own API key; email and password are the deprecated fallback (retired 31 March 2027).
 $key = (string) getenv('IC_USER_API_KEY');
+$email = (string) getenv('IC_USER_EMAIL');
+$password = (string) getenv('IC_USER_PASSWORD');
+if ($key === '' && ($email === '' || $password === '')) {
+    fwrite(STDERR, "Set IC_USER_API_KEY (a frontline user's own API key)\n");
+    exit(1);
+}
 $ic = $key !== ''
     ? new Client(apiKey: $key, userAgent: 'riverbend-bi-sync/1.0')
-    : new Client(email: (string) getenv('IC_USER_EMAIL'), password: (string) getenv('IC_USER_PASSWORD'), userAgent: 'riverbend-bi-sync/1.0');
+    : new Client(email: $email, password: $password, userAgent: 'riverbend-bi-sync/1.0');
 $intel = $ic->intelligence;
 $intel->requireFrontline(); // admin logins and admin keys get empty lists: fail fast
 
