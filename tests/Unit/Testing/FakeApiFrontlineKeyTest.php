@@ -125,7 +125,7 @@ final class FakeApiFrontlineKeyTest extends TestCase
                 $api->client(...($opts + ['apiKey' => FakeApi::FAKE_API_KEY]));
                 self::fail('expected InvalidRequestError for ' . json_encode($opts));
             } catch (InvalidRequestError $e) {
-                self::assertStringContainsString('belongs to another login', $e->getMessage());
+                self::assertSame('This API key already belongs to another login in this fake; use FakeApi::newApiKey() for a second one.', $e->getMessage());
                 self::assertStringNotContainsString(FakeApi::FAKE_API_KEY, $e->getMessage());
             }
         }
@@ -230,6 +230,90 @@ final class FakeApiFrontlineKeyTest extends TestCase
             self::assertSame(401, $e->status);
         }
         self::assertSame('dana.cho@example.com', $other->conversations->me()->email); // others' keys still work
+    }
+
+    /** IC spec IDB-3397 User Story 5, scenario 3: reactivating the person does not bring the key back. */
+    public function testDeactivationRevokesThePersonsKeyForGood(): void
+    {
+        $api = new FakeApi();
+        $s = $api->seedCustomer();
+        $person = self::person($s, 'base.user11@example.com');
+        $key = FakeApi::newApiKey();
+        $api->client(role: 'user', asUser: $person->email, apiKey: $key)->conversations->me();
+        $admin = $api->client(apiKey: FakeApi::newApiKey());
+        $admin->users->deactivateCompanyUser($s->companyId, $person->userId);
+        $admin->users->reactivateCompanyUser($s->companyId, $person->userId);
+        self::assertKeyRefused($api->client(role: 'user', asUser: $person->email, apiKey: $key));
+        $fresh = $api->client(role: 'user', asUser: $person->email, apiKey: FakeApi::newApiKey()); // a new key works
+        self::assertSame($person->email, $fresh->conversations->me()->email);
+    }
+
+    /** IC spec IDB-3397 User Story 5, scenario 4: deactivating the company revokes its people's keys for good. */
+    public function testCompanyDeactivationRevokesEveryKeyOfItsPeopleForGood(): void
+    {
+        $api = new FakeApi();
+        $s = $api->seedCustomer();
+        $userKey = FakeApi::newApiKey();
+        $managerKey = FakeApi::newApiKey();
+        $api->client(role: 'user', asUser: 'base.user11@example.com', apiKey: $userKey);
+        $api->client(role: 'user', asUser: 'dana.cho@example.com', apiKey: $managerKey);
+        $admin = $api->client(apiKey: FakeApi::newApiKey());
+        $admin->companies->deactivateCompany($s->companyId);
+        self::assertKeyRefused($api->client(role: 'user', asUser: 'base.user11@example.com', apiKey: $userKey));
+        self::assertKeyRefused($api->client(role: 'user', asUser: 'dana.cho@example.com', apiKey: $managerKey));
+        $admin->companies->reactivateCompany($s->companyId);
+        self::assertKeyRefused($api->client(role: 'user', asUser: 'base.user11@example.com', apiKey: $userKey));
+        self::assertSame('reseller_admin', Client::unwrap($admin->account->getMe())['role']); // the reseller key is not the company's
+    }
+
+    public function testAsUserWithoutRoleUserThrowsForAKeyClient(): void
+    {
+        $api = new FakeApi(role: 'user');                             // the default role does not count for a key
+        $api->seedCustomer();
+        try {
+            $api->client(asUser: 'base.user11@example.com', apiKey: FakeApi::newApiKey());
+            self::fail('expected InvalidRequestError');
+        } catch (InvalidRequestError $e) {
+            self::assertStringContainsString('asUser needs role: "user"', $e->getMessage());
+        }
+        $ok = $api->client(role: 'user', asUser: 'base.user11@example.com', apiKey: FakeApi::newApiKey());
+        self::assertSame('base.user11@example.com', $ok->conversations->me()->email);
+    }
+
+    public function testAKeyTheClientRefusesIsNeverRecorded(): void
+    {
+        $api = new FakeApi();
+        $api->seedCustomer();
+        $key = FakeApi::newApiKey();
+        try {
+            $api->client(role: 'user', asUser: 'base.user11@example.com', apiKey: $key, email: 'x@example.com', password: 'pw');
+            self::fail('expected InvalidRequestError');
+        } catch (InvalidRequestError $e) {
+            self::assertStringContainsString('not both', $e->getMessage());
+        }
+        $other = $api->client(role: 'user', asUser: 'dana.cho@example.com', apiKey: $key); // the key is still free
+        self::assertSame('dana.cho@example.com', $other->conversations->me()->email);
+    }
+
+    private static function person(\IntelligenceCloud\Testing\SeededCustomer $s, string $email): \IntelligenceCloud\Testing\SeededPerson
+    {
+        foreach ($s->people as $p) {
+            if ($p->email === $email) {
+                return $p;
+            }
+        }
+        self::fail("no seeded person $email");
+    }
+
+    private static function assertKeyRefused(Client $ic): void
+    {
+        try {
+            $ic->account->getMe();
+            self::fail('accepted');
+        } catch (AuthError $e) {
+            self::assertSame('API_KEY_INVALID', $e->errorCode);
+            self::assertSame(401, $e->status);
+        }
     }
 
     public function testTheFakeKeepsNoKeyInItsDebugOutput(): void
