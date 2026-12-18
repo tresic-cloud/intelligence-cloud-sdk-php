@@ -75,6 +75,7 @@ final class PolicyTest extends TestCase
         ['AccountError', 'IntelligenceCloudError'],
         ['WebhookPayloadError', 'IntelligenceCloudError'],
         ['PayloadTooLargeError', 'WebhookPayloadError'],
+        ['WebhookSignatureError', 'IntelligenceCloudError'],
     ];
 
     /** @return array<string,array{0:string,1:string}> */
@@ -140,7 +141,7 @@ final class PolicyTest extends TestCase
         $params = (new \ReflectionMethod(Client::class, '__construct'))->getParameters();
         self::assertSame(['email', 'password'], [$params[0]->getName(), $params[1]->getName()]);
         $c = new Client('someone@example.com', 'pw');
-        self::assertSame('0.4.1', Client::VERSION);
+        self::assertSame('0.5.0', Client::VERSION);
         self::assertNotNull($c);
     }
 

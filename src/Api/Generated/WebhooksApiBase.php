@@ -31,4 +31,82 @@ class WebhooksApiBase
     {
         return $this->c->call('testAfterCallWebhook', ['locationId' => $locationId], [], null);
     }
+
+    /** List a location's webhooks. `GET /locations/{locationId}/webhooks` @return array<string,mixed>|null */
+    public function listLocationWebhooks(string $locationId): ?array
+    {
+        return $this->c->call('listLocationWebhooks', ['locationId' => $locationId], [], null);
+    }
+
+    /** Create a location webhook. `POST /locations/{locationId}/webhooks` @return array<string,mixed>|null */
+    public function createLocationWebhook(string $locationId, array $body): ?array
+    {
+        return $this->c->call('createLocationWebhook', ['locationId' => $locationId], [], $body);
+    }
+
+    /** Read a webhook. `GET /webhooks/{webhookId}` @return array<string,mixed>|null */
+    public function getWebhook(string $webhookId): ?array
+    {
+        return $this->c->call('getWebhook', ['webhookId' => $webhookId], [], null);
+    }
+
+    /** Change a webhook. `PATCH /webhooks/{webhookId}` @return array<string,mixed>|null */
+    public function updateWebhook(string $webhookId, array $body): ?array
+    {
+        return $this->c->call('updateWebhook', ['webhookId' => $webhookId], [], $body);
+    }
+
+    /** Delete a webhook. `DELETE /webhooks/{webhookId}` @return array<string,mixed>|null */
+    public function deleteWebhook(string $webhookId): ?array
+    {
+        return $this->c->call('deleteWebhook', ['webhookId' => $webhookId], [], null);
+    }
+
+    /** List a webhook's signing secrets. `GET /webhooks/{webhookId}/signing-secrets` @return array<string,mixed>|null */
+    public function listWebhookSigningSecrets(string $webhookId): ?array
+    {
+        return $this->c->call('listWebhookSigningSecrets', ['webhookId' => $webhookId], [], null);
+    }
+
+    /** Create a signing secret. `POST /webhooks/{webhookId}/signing-secrets` @return array<string,mixed>|null */
+    public function createWebhookSigningSecret(string $webhookId): ?array
+    {
+        return $this->c->call('createWebhookSigningSecret', ['webhookId' => $webhookId], [], null);
+    }
+
+    /** View a signing secret. `GET /webhooks/{webhookId}/signing-secrets/{secretId}` @return array<string,mixed>|null */
+    public function getWebhookSigningSecret(string $webhookId, string $secretId): ?array
+    {
+        return $this->c->call('getWebhookSigningSecret', ['webhookId' => $webhookId, 'secretId' => $secretId], [], null);
+    }
+
+    /** Send a test event. `POST /webhooks/{webhookId}/test-deliveries` @return array<string,mixed>|null */
+    public function testWebhook(string $webhookId): ?array
+    {
+        return $this->c->call('testWebhook', ['webhookId' => $webhookId], [], null);
+    }
+
+    /** List a webhook's deliveries. `GET /webhooks/{webhookId}/deliveries` */
+    public function listWebhookDeliveries(string $webhookId, array $filters = []): Page
+    {
+        return $this->c->page('listWebhookDeliveries', ['webhookId' => $webhookId], $filters);
+    }
+
+    /** Every row of listWebhookDeliveries(), following cursors 100 at a time. @return \Generator<int, array<string,mixed>> */
+    public function iterWebhookDeliveries(string $webhookId, array $filters = []): \Generator
+    {
+        return $this->c->iterate('listWebhookDeliveries', ['webhookId' => $webhookId], $filters);
+    }
+
+    /** Read a delivery and its attempts. `GET /webhooks/{webhookId}/deliveries/{deliveryId}` @return array<string,mixed>|null */
+    public function getWebhookDelivery(string $webhookId, string $deliveryId): ?array
+    {
+        return $this->c->call('getWebhookDelivery', ['webhookId' => $webhookId, 'deliveryId' => $deliveryId], [], null);
+    }
+
+    /** Resend a delivery. `POST /webhooks/{webhookId}/deliveries/{deliveryId}/attempts` @return array<string,mixed>|null */
+    public function resendWebhookDelivery(string $webhookId, string $deliveryId): ?array
+    {
+        return $this->c->call('resendWebhookDelivery', ['webhookId' => $webhookId, 'deliveryId' => $deliveryId], [], null);
+    }
 }

@@ -4195,6 +4195,395 @@ final class SpecTables
                 ],
             ],
         ],
+        'listLocationWebhooks' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'List a location\'s webhooks',
+            'pathParams' => ['locationId'],
+            'method' => 'GET',
+            'path' => '/locations/{locationId}/webhooks',
+            'query' => [],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'a' => [
+                            'o' => [
+                                'id' => 1,
+                                'owner' => [
+                                    'o' => [
+                                        'type' => 1,
+                                        'location_id' => 1,
+                                        'user_id' => 1,
+                                    ],
+                                ],
+                                'url' => 1,
+                                'events' => [
+                                    'a' => 1,
+                                ],
+                                'enabled' => 1,
+                                'receiver_drops_duplicates' => 1,
+                                'signing_secret' => 1,
+                                'signing_secret_last4' => 1,
+                                'created_at' => 1,
+                                'updated_at' => 1,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'createLocationWebhook' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'Create a location webhook',
+            'pathParams' => ['locationId'],
+            'method' => 'POST',
+            'path' => '/locations/{locationId}/webhooks',
+            'query' => [],
+            'body' => ['url', 'events', 'enabled', 'receiver_drops_duplicates'],
+            'hasBody' => true,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'id' => 1,
+                            'owner' => [
+                                'o' => [
+                                    'type' => 1,
+                                    'location_id' => 1,
+                                    'user_id' => 1,
+                                ],
+                            ],
+                            'url' => 1,
+                            'events' => [
+                                'a' => 1,
+                            ],
+                            'enabled' => 1,
+                            'receiver_drops_duplicates' => 1,
+                            'signing_secret' => 1,
+                            'signing_secret_last4' => 1,
+                            'created_at' => 1,
+                            'updated_at' => 1,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'getWebhook' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'Read a webhook',
+            'pathParams' => ['webhookId'],
+            'method' => 'GET',
+            'path' => '/webhooks/{webhookId}',
+            'query' => [],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'id' => 1,
+                            'owner' => [
+                                'o' => [
+                                    'type' => 1,
+                                    'location_id' => 1,
+                                    'user_id' => 1,
+                                ],
+                            ],
+                            'url' => 1,
+                            'events' => [
+                                'a' => 1,
+                            ],
+                            'enabled' => 1,
+                            'receiver_drops_duplicates' => 1,
+                            'signing_secret' => 1,
+                            'signing_secret_last4' => 1,
+                            'created_at' => 1,
+                            'updated_at' => 1,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'updateWebhook' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'Change a webhook',
+            'pathParams' => ['webhookId'],
+            'method' => 'PATCH',
+            'path' => '/webhooks/{webhookId}',
+            'query' => [],
+            'body' => ['url', 'events', 'enabled', 'receiver_drops_duplicates'],
+            'hasBody' => true,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'id' => 1,
+                            'owner' => [
+                                'o' => [
+                                    'type' => 1,
+                                    'location_id' => 1,
+                                    'user_id' => 1,
+                                ],
+                            ],
+                            'url' => 1,
+                            'events' => [
+                                'a' => 1,
+                            ],
+                            'enabled' => 1,
+                            'receiver_drops_duplicates' => 1,
+                            'signing_secret' => 1,
+                            'signing_secret_last4' => 1,
+                            'created_at' => 1,
+                            'updated_at' => 1,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'deleteWebhook' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'Delete a webhook',
+            'pathParams' => ['webhookId'],
+            'method' => 'DELETE',
+            'path' => '/webhooks/{webhookId}',
+            'query' => [],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => 1,
+        ],
+        'listWebhookSigningSecrets' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'List a webhook\'s signing secrets',
+            'pathParams' => ['webhookId'],
+            'method' => 'GET',
+            'path' => '/webhooks/{webhookId}/signing-secrets',
+            'query' => [],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'a' => [
+                            'o' => [
+                                'id' => 1,
+                                'signing_secret' => 1,
+                                'last4' => 1,
+                                'created_via' => 1,
+                                'created_at' => 1,
+                                'expires_at' => 1,
+                                'previous' => [
+                                    'o' => [
+                                        'id' => 1,
+                                        'last4' => 1,
+                                        'expires_at' => 1,
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'createWebhookSigningSecret' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'Create a signing secret',
+            'pathParams' => ['webhookId'],
+            'method' => 'POST',
+            'path' => '/webhooks/{webhookId}/signing-secrets',
+            'query' => [],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'id' => 1,
+                            'signing_secret' => 1,
+                            'last4' => 1,
+                            'created_via' => 1,
+                            'created_at' => 1,
+                            'expires_at' => 1,
+                            'previous' => [
+                                'o' => [
+                                    'id' => 1,
+                                    'last4' => 1,
+                                    'expires_at' => 1,
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'getWebhookSigningSecret' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'View a signing secret',
+            'pathParams' => ['webhookId', 'secretId'],
+            'method' => 'GET',
+            'path' => '/webhooks/{webhookId}/signing-secrets/{secretId}',
+            'query' => [],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'id' => 1,
+                            'signing_secret' => 1,
+                            'last4' => 1,
+                            'created_via' => 1,
+                            'created_at' => 1,
+                            'expires_at' => 1,
+                            'previous' => [
+                                'o' => [
+                                    'id' => 1,
+                                    'last4' => 1,
+                                    'expires_at' => 1,
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'testWebhook' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'Send a test event',
+            'pathParams' => ['webhookId'],
+            'method' => 'POST',
+            'path' => '/webhooks/{webhookId}/test-deliveries',
+            'query' => [],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'status' => 1,
+                            'http_status' => 1,
+                            'duration_ms' => 1,
+                            'error_class' => 1,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'listWebhookDeliveries' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'List a webhook\'s deliveries',
+            'pathParams' => ['webhookId'],
+            'method' => 'GET',
+            'path' => '/webhooks/{webhookId}/deliveries',
+            'query' => [
+                'status' => [
+                    'type' => 'string',
+                    'enum' => ['waiting', 'sending', 'delivered', 'failed', 'cancelled'],
+                ],
+                'cursor' => [
+                    'type' => 'string',
+                ],
+                'limit' => [
+                    'type' => 'integer',
+                    'minimum' => 1,
+                    'maximum' => 100,
+                ],
+            ],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'a' => [
+                            'o' => [
+                                'id' => 1,
+                                'webhook_id' => 1,
+                                'event_type' => 1,
+                                'subject_id' => 1,
+                                'status' => 1,
+                                'attempt_count' => 1,
+                                'last_attempt_at' => 1,
+                                'next_attempt_at' => 1,
+                                'last_http_status' => 1,
+                                'last_error_class' => 1,
+                                'body_cleared' => 1,
+                                'created_at' => 1,
+                                'updated_at' => 1,
+                            ],
+                        ],
+                    ],
+                    'pagination' => [
+                        'o' => [
+                            'next_cursor' => 1,
+                            'has_more' => 1,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'getWebhookDelivery' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'Read a delivery and its attempts',
+            'pathParams' => ['webhookId', 'deliveryId'],
+            'method' => 'GET',
+            'path' => '/webhooks/{webhookId}/deliveries/{deliveryId}',
+            'query' => [],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'id' => 1,
+                            'webhook_id' => 1,
+                            'event_type' => 1,
+                            'subject_id' => 1,
+                            'status' => 1,
+                            'attempt_count' => 1,
+                            'last_attempt_at' => 1,
+                            'next_attempt_at' => 1,
+                            'last_http_status' => 1,
+                            'last_error_class' => 1,
+                            'body_cleared' => 1,
+                            'created_at' => 1,
+                            'updated_at' => 1,
+                            'attempts' => [
+                                'a' => [
+                                    'o' => [
+                                        'id' => 1,
+                                        'attempted_at' => 1,
+                                        'http_status' => 1,
+                                        'duration_ms' => 1,
+                                        'error_class' => 1,
+                                        'resent_by' => 1,
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'resendWebhookDelivery' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'Resend a delivery',
+            'pathParams' => ['webhookId', 'deliveryId'],
+            'method' => 'POST',
+            'path' => '/webhooks/{webhookId}/deliveries/{deliveryId}/attempts',
+            'query' => [],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'id' => 1,
+                            'status' => 1,
+                        ],
+                    ],
+                ],
+            ],
+        ],
     ];
 
     public const WEBHOOKS = [

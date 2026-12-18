@@ -85,7 +85,7 @@ use Psr\Http\Message\ResponseInterface;
  */
 final class Client
 {
-    public const VERSION = '0.4.1';
+    public const VERSION = '0.5.0';
     public const PASSWORD_DEPRECATION = 'Signing in with an email and password is deprecated and will be retired on 31 March 2027. Use an API key: see https://docs.intelligence.cloud/sdk/moving-from-0-3';
 
     /**
@@ -112,7 +112,7 @@ final class Client
     private readonly string $userAgent;
 
     /** Test endpoints: never pass on server error text. */
-    private const REDACT_ERRORS = ['testConnector', 'testFirstAlertWebhook', 'testAfterCallWebhook', 'saveResellerSmtpSettings', 'testIdentityProvider'];
+    private const REDACT_ERRORS = ['testConnector', 'testFirstAlertWebhook', 'testAfterCallWebhook', 'testWebhook', 'saveResellerSmtpSettings', 'testIdentityProvider'];
     /** Number-mapping writes: a 409 is the extension-conflict check; the SDK replaces its text. */
     private const EXTENSION_CONFLICT = ['setUserNumberMappings', 'updateUserAfterCallSettings'];
     /** POSTs that are safe to repeat on a 5xx. */

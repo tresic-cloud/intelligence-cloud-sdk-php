@@ -27,7 +27,7 @@ SDK documentation: overview https://docs.intelligence.cloud/sdk/, quick start ht
 10. [Testing your code](#testing-your-code)
 11. [Running helpers from more than one process](#running-helpers-from-more-than-one-process)
 12. [How many requests](#how-many-requests)
-13. [Moving from 0.3](#moving-from-03) and [Upgrading from 0.2](#upgrading-from-02)
+13. [Moving from 0.4](#moving-from-04), [Moving from 0.3](#moving-from-03) and [Upgrading from 0.2](#upgrading-from-02)
 14. [Method list](#method-list)
 15. [Examples](#examples)
 
@@ -43,7 +43,7 @@ repository:
 ```bash
 unzip php.zip -d vendor-src
 composer config repositories.intelligence-cloud path vendor-src/php
-composer require intelligence-cloud/sdk:0.4.1
+composer require intelligence-cloud/sdk:0.5.0
 ```
 
 Required extensions: `json`, plus what Guzzle needs (`curl` recommended).
@@ -521,6 +521,7 @@ IntelligenceCloudError
 │   └─ ConnectorTimeoutError (a new connector did not settle in time)
 ├─ ExtensionMappingError (numbers not mapped; $userId, $cause)
 ├─ AccountError (an account helper stopped part-way; $step, $result, $cause, find($class))
+├─ WebhookSignatureError (Webhooks::verify refused a request: answer 401; $reason)
 └─ WebhookPayloadError (a webhook body is not JSON or is malformed: answer 400)
     └─ PayloadTooLargeError (over 256 KB: answer 413)
 ```
@@ -555,14 +556,53 @@ new data.
 ### Configure (admin)
 
 The After Call webhook sends one event per call (`type: end_of_call_summary`) to one HTTPS URL per
-location, for **every call at the location**.
+location, for **every call at the location**. A location has at most one webhook for each event.
 
 ```php
-$admin->intelligence->setAfterCallWebhook($locationId, 'https://hooks.example.com/ic/after-call/' . getenv('IC_WEBHOOK_TOKEN') . '');
-$result = $admin->intelligence->testAfterCallWebhook($locationId);   // WebhookTestResult {success, httpStatus}
+$created = $admin->webhooks->createLocationWebhook($locationId, [
+    'url' => 'https://hooks.example.com/ic/after-call/' . getenv('IC_WEBHOOK_TOKEN'),
+    'events' => ['end_of_call_summary'],
+    'receiver_drops_duplicates' => true,     // only if your receiver drops repeats by webhook-id (see "Verify")
+])['data'];
+$webhookId = $created['id'];
+$secret = $created['signing_secret'];        // whsec_...: store it in your secret store now
+
+$result = $admin->webhooks->testWebhook($webhookId)['data'];   // status delivered | failed, http_status, duration_ms, error_class
+$admin->webhooks->updateWebhook($webhookId, ['enabled' => false]);   // pause; fields left out are kept
+$admin->webhooks->deleteWebhook($webhookId);                          // its secrets stop signing at once
 ```
 
-There is no delete: pause with `setAfterCallWebhook($locationId, $url, enabled: false)`.
+| Method | Route | Notes |
+|---|---|---|
+| `listLocationWebhooks($locationId)` | `GET /locations/{id}/webhooks` | The location's webhooks |
+| `createLocationWebhook($locationId, $body)` | `POST /locations/{id}/webhooks` | `url` (HTTPS), `events`, `enabled` (default true), `receiver_drops_duplicates` (default false). The reply carries `signing_secret`, the only time it comes back without a view. 409 `ConflictError` when the location already has a webhook for that event; `first_alert_triggered` is refused (422 `EVENT_NOT_SUPPORTED`) for now |
+| `getWebhook($webhookId)` | `GET /webhooks/{id}` | `id`, `owner`, `url`, `events`, `enabled`, `receiver_drops_duplicates`, `signing_secret_last4`, `created_at`, `updated_at` |
+| `updateWebhook($webhookId, $body)` | `PATCH /webhooks/{id}` | Any of the four fields |
+| `deleteWebhook($webhookId)` | `DELETE /webhooks/{id}` | Returns null |
+| `listWebhookSigningSecrets($webhookId)` | `GET /webhooks/{id}/signing-secrets` | `id`, `last4`, `created_via`, `created_at`, `expires_at`; never a value |
+| `createWebhookSigningSecret($webhookId)` | `POST /webhooks/{id}/signing-secrets` | A new secret that signs at once; `previous` keeps signing until its `expires_at` (24 hours). At most 5 an hour per webhook (`RateLimitError`) |
+| `getWebhookSigningSecret($webhookId, $secretId)` | `GET /webhooks/{id}/signing-secrets/{secretId}` | The value as `signing_secret`. Audited; at most 20 views an hour per webhook |
+| `testWebhook($webhookId)` | `POST /webhooks/{id}/test-deliveries` | One test send, signed like a real one; one per webhook every 10 seconds. 503 `SIGNING_UNAVAILABLE` when nothing could be signed |
+| `listWebhookDeliveries($webhookId, $filters)` / `iterWebhookDeliveries` | `GET /webhooks/{id}/deliveries` | A `Page`, newest first. Filters `status` (`waiting`, `sending`, `delivered`, `failed`, `cancelled`), `limit` (1 to 100, default 20), `cursor` |
+| `getWebhookDelivery($webhookId, $deliveryId)` | `GET /webhooks/{id}/deliveries/{deliveryId}` | The delivery and its `attempts`, oldest first. The body sent is never returned |
+| `resendWebhookDelivery($webhookId, $deliveryId)` | `POST /webhooks/{id}/deliveries/{deliveryId}/attempts` | A fresh round of retries with the same `webhook-id` and body. 409 while it is still `waiting` or `sending`, or after its body was cleared (30 days); at most 30 an hour per webhook |
+
+Every route needs an administrator login or a key with `calls:write`. A webhook in another company, or
+one that does not exist, is a `NotFoundError`. These routes are rolling out: until they are available on
+your platform they answer 404, and the After Call methods below keep working.
+
+**Deprecated:** `$ic->webhooks->getAfterCallWebhook`, `saveAfterCallWebhook`, `testAfterCallWebhook` and
+`$ic->intelligence->getAfterCallWebhook`, `setAfterCallWebhook`, `testAfterCallWebhook` (the
+`/locations/{id}/after-call/automation` routes). They still read and write the same webhook. The platform
+removes those routes no sooner than 5 April 2027 (its replies carry `Deprecation` and `Sunset` headers);
+the SDK removes the methods in its next major version. The first call in a process raises one silenced
+`E_USER_DEPRECATED` notice, as password sign-in does.
+
+| Deprecated | Use |
+|---|---|
+| `getAfterCallWebhook($locationId)` | `listLocationWebhooks($locationId)`, the webhook whose `events` has `end_of_call_summary` |
+| `saveAfterCallWebhook` / `setAfterCallWebhook($locationId, $url, $enabled)` | `createLocationWebhook($locationId, ['url' => $url, 'events' => ['end_of_call_summary']])`, then `updateWebhook($webhookId, [...])` |
+| `testAfterCallWebhook($locationId)` | `testWebhook($webhookId)` |
 
 The First Alert webhook is set in the location's First Alert configuration, keeping the monitored
 numbers (read-merge-write):
@@ -572,15 +612,67 @@ $admin->intelligence->setFirstAlertWebhook($locationId, 'https://hooks.example.c
 $result = $admin->intelligence->testFirstAlertWebhook($locationId);  // WebhookTestResult {success, httpStatus}
 ```
 
+### Verify
+
+Once signing is on for your platform, every After Call request (test sends included) carries three
+[Standard Webhooks](https://www.standardwebhooks.com/) headers:
+
+| Header | Value |
+|---|---|
+| `webhook-id` | The event's id. **The same on every retry and resend of one event**: drop a request whose id you have already processed |
+| `webhook-timestamp` | When this attempt was signed, in Unix seconds |
+| `webhook-signature` | `v1,<base64 signature>`; two of them, space-separated, for 24 hours after a new secret is created |
+
+The body is unchanged. `Webhooks::verify` checks a request with no network call and returns its
+`webhook-id`. Requests that arrive before signing is on carry no headers and would be refused
+(`missing_headers`): start verifying once a `testWebhook` send arrives with the headers, and from then on
+refuse every request that fails.
+
+```php
+use IntelligenceCloud\Exception\WebhookSignatureError;
+use IntelligenceCloud\Webhook\Webhooks;
+
+$body = (string) file_get_contents('php://input');   // the raw body: verify before any json_decode
+try {
+    $webhookId = Webhooks::verify($body, getallheaders(), getenv('IC_WEBHOOK_SECRET'));
+} catch (WebhookSignatureError $e) {
+    error_log('webhook refused: ' . $e->reason);       // never log the body or the secret
+    http_response_code(401);
+    exit;
+}
+```
+
+- `$headers` takes `getallheaders()`, `$_SERVER`, PSR-7 `$request->getHeaders()` or Laravel
+  `$request->headers->all()`; names are matched without regard to case.
+- **The raw body, byte for byte.** A body decoded and encoded again does not verify.
+- **Time:** the timestamp must be within 5 minutes of your clock, either way (`tolerance:` changes it, in
+  seconds). Keep your clock synchronised.
+- **Switching secrets:** create the new one, then pass both until the old one expires 24 hours later:
+  `Webhooks::verify($body, $headers, [$newSecret, $oldSecret])`. Any match is accepted; signatures are
+  compared in constant time (`hash_equals`).
+- **Failures** throw `WebhookSignatureError` with `$reason`: `missing_headers`, `invalid_timestamp`,
+  `timestamp_too_old`, `timestamp_too_new` or `no_matching_signature`. Answer 401. A secret that is not
+  `whsec_` + base64 throws `InvalidRequestError`: a configuration error, answer 500. No error contains the
+  secret, a signature or the body.
+- Any Standard Webhooks library verifies our requests too; the signature is
+  `base64(HMAC-SHA256(base64-decoded secret, "{webhook-id}.{webhook-timestamp}.{body}"))`.
+
+Retries and resends carry the same `webhook-id` and the same body, so `Deduplicator::seen($event)` treats
+them as the same delivery. Tick "My receiver drops repeated events" (`receiver_drops_duplicates`) only when
+your receiver drops repeats: the platform then also repeats a request whose answer never arrived.
+
 ### Receive
 
 - **HTTPS, with a long, unguessable path token** from the environment (`IC_WEBHOOK_TOKEN`, at least 32
   characters, one per location; make one with `php -r "echo bin2hex(random_bytes(32));"`), compared in
-  constant time (`hash_equals`). Deliveries are not signed, so the URL is the secret. Keep it out of logs:
-  redact the path in your web server, proxy, load balancer and APM. The path is
-  `/ic/after-call/{token}` for the After Call webhook and `/ic/alerts/{token}` for First Alert.
-- **Answer 2xx within 2 seconds**, then process asynchronously. Redirects count as failures. Delivery is
-  tried 3 times, then dropped.
+  constant time (`hash_equals`). Until signing is on for your platform the URL is the only secret, and it
+  stays a second check after: keep it out of logs and redact the path in your web server, proxy, load
+  balancer and APM. The path is `/ic/after-call/{token}` for the After Call webhook and
+  `/ic/alerts/{token}` for First Alert.
+- **Answer 2xx within 2 seconds**, then process asynchronously. Redirects count as failures and are never
+  followed. A failed delivery is retried on 408, 425, 429, 5xx and network failures, not on another 4xx.
+  It is tried 3 times until the platform's delivery log is on; then retries run for at least 24 hours and
+  `listWebhookDeliveries` shows each attempt.
 - **Answer 2xx to event types you don't handle** (`parseAfterCallEvent` returns an `UnknownEvent`).
   Answer 400 only for a body that isn't a JSON object or is a malformed After Call event, 413 for one over
   256 KB, and 404 for a wrong token.
@@ -628,7 +720,7 @@ Without the table, `has` and `add` throw an error that names `PdoDedupStore::cre
 Plain PHP (`examples/webhook_receiver.php`):
 
 ```php
-use IntelligenceCloud\Exception\{PayloadTooLargeError, WebhookPayloadError};
+use IntelligenceCloud\Exception\{PayloadTooLargeError, WebhookPayloadError, WebhookSignatureError};
 use IntelligenceCloud\Webhook\{AfterCallEvent, Deduplicator, PdoDedupStore, Webhooks};
 
 $token = (string) getenv('IC_WEBHOOK_TOKEN');       // at least 32 characters
@@ -637,8 +729,16 @@ if (strlen($token) < 32 || !hash_equals('/ic/after-call/' . $token, $path)) {   
     http_response_code(404);
     exit;
 }
+$body = (string) file_get_contents('php://input', false, null, 0, Webhooks::MAX_EVENT_BYTES + 1);
+$secret = (string) getenv('IC_WEBHOOK_SECRET');     // set it once your test send arrives signed
 try {
-    $event = Webhooks::parseAfterCallEvent((string) file_get_contents('php://input', false, null, 0, Webhooks::MAX_EVENT_BYTES + 1));
+    if ($secret !== '') {
+        Webhooks::verify($body, getallheaders(), $secret);
+    }
+    $event = Webhooks::parseAfterCallEvent($body);
+} catch (WebhookSignatureError) {
+    http_response_code(401);
+    exit;
 } catch (PayloadTooLargeError) {
     http_response_code(413);
     exit;
@@ -727,7 +827,8 @@ foreach ($user->intelligence->iterAlerts(dateFrom: $wentDown->modify('-30 minute
 `IntelligenceCloud\Testing\FakeApi` is a supported fake API: run your code and your CI with no account and
 no network. It ships with the SDK (`src/Testing`, autoloaded) and needs no development dependency to load;
 the example below uses PHPUnit only because it is a test. `$api->client(role: 'admin' | 'user')` returns a
-real `Client` wired to the fake.
+real `Client` wired to the fake. The webhook, signing secret and delivery routes of 0.5.0 are not served
+yet (501 `NOT_IMPLEMENTED`); `Webhooks::verify` needs no fake.
 
 ```php
 use IntelligenceCloud\Accounts\PersonSpec;
@@ -897,6 +998,18 @@ A helper given a company id reads the whole layout first (for a 1-team customer 
 
 The counts assume a freshly seeded customer with two Base Users per team and one manager, alert rules off before `activateAlerts`, a connector that settles at its first check, and the customer passed as an object to `addTeam`. **Each further 10 seconds a new connector takes to settle adds one request per connector** (one status check). At 5 a second a 10-team `addBaseManager` takes about 30 seconds; the client's retries absorb short 429 bursts.
 
+## Moving from 0.4
+
+Nothing breaks. 0.5.0 adds:
+
+- **Signed webhooks:** check each request with `Webhooks::verify` (see [Verify](#verify)) and keep the
+  webhook's signing secret in your secret store. A receiver that does not check keeps working.
+- **Webhook methods** on `$ic->webhooks`: webhooks, signing secrets, test sends, the delivery log and resend
+  (see [Configure](#configure-admin)).
+- **The After Call automation methods are deprecated** (one silenced notice per process). Move to the
+  webhook methods before the next major version; the table under [Configure](#configure-admin) maps each
+  one.
+
 ## Moving from 0.3
 
 - **Use an API key** for customer and user management: `new Client(apiKey: ...)`, or set `IC_API_KEY`
@@ -956,13 +1069,13 @@ filters as an array.
 | `$ic->alerts` | `listAlerts` / `iterAlerts`, `getAlertsDashboard` |
 | `$ic->tasks` | `listTasks` / `iterTasks` |
 | `$ic->insights` | `getInsightsDashboard`, `listTopicCalls` / `iterTopicCalls` |
-| `$ic->webhooks` | `getAfterCallWebhook`, `saveAfterCallWebhook`, `testAfterCallWebhook` |
-| `$ic->intelligence` | `whoami`, `requireFrontline`, `searchCalls` / `iterCalls`, `getCall`, `getTranscript`, `getRecordingUrl`, `searchAlerts` / `iterAlerts`, `getAlert($alertId, withCall: false)`, `getAlertsDashboard`, `listTasks` / `iterTasks`, `getInsightsDashboard`, `listTopicCalls` / `iterTopicCalls`, `getAfterCallWebhook`, `setAfterCallWebhook`, `testAfterCallWebhook`, `getFirstAlertWebhook`, `setFirstAlertWebhook`, `testFirstAlertWebhook` |
+| `$ic->webhooks` | `listLocationWebhooks`, `createLocationWebhook`, `getWebhook`, `updateWebhook`, `deleteWebhook`, `listWebhookSigningSecrets`, `createWebhookSigningSecret`, `getWebhookSigningSecret`, `testWebhook`, `listWebhookDeliveries` / `iterWebhookDeliveries`, `getWebhookDelivery`, `resendWebhookDelivery`; deprecated `getAfterCallWebhook`, `saveAfterCallWebhook`, `testAfterCallWebhook` |
+| `$ic->intelligence` | `whoami`, `requireFrontline`, `searchCalls` / `iterCalls`, `getCall`, `getTranscript`, `getRecordingUrl`, `searchAlerts` / `iterAlerts`, `getAlert($alertId, withCall: false)`, `getAlertsDashboard`, `listTasks` / `iterTasks`, `getInsightsDashboard`, `listTopicCalls` / `iterTopicCalls`, `getAfterCallWebhook`, `setAfterCallWebhook`, `testAfterCallWebhook` (these three deprecated), `getFirstAlertWebhook`, `setFirstAlertWebhook`, `testFirstAlertWebhook` |
 | `$ic->accounts` | see [Account layer](#account-layer-ic-accounts-admin): `createCustomer`, `getCustomer`, `addTeam`, `setAlerts`, `setConnector`, `addBaseUser`, `addBaseManager`, `addIntegrationUser`, `changeLicense`, `moveUser`, `changeLine`, `removeUser`, `activateAlerts`, `sendInvitations`, `listMembers`, `licenseReport`, `syncLines`, `offboardCustomer` |
 | `$ic->conversations` | see [Conversation layer](#conversation-layer-ic-conversations-user-login): `me`, `teams`, `calls`, `brief`, `transcript`, `recordingLink`, `callerHistory`, `openTasks`, `alerts`, `alert`, `teamView`, `topics`, `reference`, `parseFirstAlertEvent` |
 | `$ic` | `login`, `logout`, `close`, `call($operationId, $path, $query, $body)`, `Client::unwrap($body)` |
 
-Also: `Webhooks::parseAfterCallEvent`, `Webhooks::parseFirstAlertEvent`, `Webhooks::upsertKey`, `Webhooks::deliveryKey`, `IntelligenceCloud\\Testing\\FakeApi`, `FirstAlertEvent`, `UnknownEvent`, `Deduplicator`, `DedupStore`,
+Also: `Webhooks::verify`, `Webhooks::parseAfterCallEvent`, `Webhooks::parseFirstAlertEvent`, `Webhooks::upsertKey`, `Webhooks::deliveryKey`, `IntelligenceCloud\\Testing\\FakeApi`, `FirstAlertEvent`, `UnknownEvent`, `Deduplicator`, `DedupStore`,
 `InMemoryDedupStore`, `PdoDedupStore`, `Page`, the error classes, and the account-layer value objects in
 `IntelligenceCloud\Accounts` (`CustomerSpec`, `TeamSpec`, `ConnectorSpec`, `PersonSpec`, `AlertSetting`,
 `AlertSettings`, `Customer`, `Team`, `Member`, …) and the conversation-layer ones in
@@ -982,6 +1095,7 @@ and `searchAlerts(alertName:, numbers:, text:, sentiment:, dateFrom:, dateTo:, l
 | `examples/my_day.php` | A person's day: today's call briefs, open tasks and alerts, with masked numbers and no content in logs |
 | `examples/search_calls.php` | Calls, transcript, recording link (prints counts and ids only) |
 | `examples/webhook_receiver.php` | Plain PHP After Call receiver: parse, seen, upsert by call id, remember; 5xx on a storage failure |
+| `examples/signed_webhooks.php` | Create a signed webhook, send a test, switch to a new secret, read the delivery log and resend a failed delivery; and the receiver's `verify` check |
 | `examples/first_alert_webhook_receiver.php` | Plain PHP First Alert receiver that fetches each alert and its call |
 | `examples/laravel/AfterCallWebhookController.php` | Laravel receiver |
 | `examples/nightly_catch_up.php` | Once-a-day catch-up over the last 48 hours |
@@ -989,7 +1103,7 @@ and `searchAlerts(alertName:, numbers:, text:, sentiment:, dateFrom:, dateTo:, l
 
 Administrator examples read a reseller admin API key from `IC_API_KEY`; the others, which sign in as a person
 (deprecated password sign-in), read `IC_USER_EMAIL` and `IC_USER_PASSWORD`. The receivers read `IC_WEBHOOK_TOKEN` /
-`IC_ALERT_WEBHOOK_TOKEN` (at least 32 characters) and `IC_QUEUE_DSN` (a PDO DSN for the shared store). Each
+`IC_ALERT_WEBHOOK_TOKEN` (at least 32 characters), `IC_WEBHOOK_SECRET` (the webhook's `whsec_` signing secret) and `IC_QUEUE_DSN` (a PDO DSN for the shared store). Each
 example uses the fictional customer Riverbend Auto Group.
 
 ## License
