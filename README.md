@@ -5,8 +5,8 @@ PHP client for the Intelligence Cloud partner API (`https://app.intelligence.clo
 - **Customers** with an administrator login: the account layer (`$ic->accounts`) creates and
   maintains a customer on Base User and Base Manager licenses, beside one method per API operation
   (companies, locations, users, products, connectors, First Alert, Insights Hub).
-- **Conversations** with a user login: the conversation layer (`$ic->conversations`) gives a
-  signed-in person their own calls, tasks and alerts; `$ic->intelligence` reads calls, transcripts,
+- **Conversations** with a user login (the user's own API key): the conversation layer (`$ic->conversations`) gives a
+  person their own calls, tasks and alerts; `$ic->intelligence` reads calls, transcripts,
   recordings, alerts, tasks and insights; and the After Call and First Alert webhooks.
 
 Version 0.4.0. PHP 8.2 or later, Composer, Guzzle 7. Changes: `CHANGELOG.md`.
@@ -52,7 +52,8 @@ Required extensions: `json`, plus what Guzzle needs (`curl` recommended).
 
 **Customer and user management uses an API key.** A key belongs to one user and acts with that
 user's permissions; the account layer needs a full-access key of a reseller admin. To get a key, email
-support@tresic.cloud. The key goes on every request as `Authorization: Bearer <key>`: there is no
+support@tresic.cloud. **Conversation data uses the frontline user's own key:** a frontline user creates it
+on the API Keys page of the web app, and it acts exactly as that user does, conversation data included. The key goes on every request as `Authorization: Bearer <key>`: there is no
 sign-in, no token to keep and nothing to renew.
 
 ```php
@@ -76,18 +77,20 @@ $admin = new Client();   // the same: with no credentials the client reads IC_AP
 **Email and password sign-in is deprecated** and will be retired on 31 March 2027. It still works,
 and the first such client in a process raises one silenced `E_USER_DEPRECATED` notice (`@trigger_error`): it
 reaches your error handler and log but is never printed into a page. Conversation reads
-(`$ic->conversations`, `$ic->intelligence`) still sign in as an integration user today; API keys for
-conversation data are coming. Its company needs sign-in codes off: with an API key, ask for that at
-support@tresic.cloud (`mfaOff: true` in `createCustomer` works only with password sign-in).
+(`$ic->conversations`, `$ic->intelligence`) are available with the user's own key: move them off email and
+password to it. An integration user that still signs in with a password needs its company's sign-in codes
+off: with an API key, ask for that at support@tresic.cloud (`mfaOff: true` in `createCustomer` works only
+with password sign-in).
 
 Use one client per credential:
 
 | Credential | Role | Use it for |
 |---|---|---|
-| Admin | `reseller_admin` | `$ic->accounts`, `$ic->companies`, `$ic->users`, … |
-| Frontline | `frontline_user` | `$ic->conversations` and `$ic->intelligence` (calls, alerts, tasks, insights) |
+| Admin key | `reseller_admin` | `$ic->accounts`, `$ic->companies`, `$ic->users`, … |
+| Frontline user's own key | `frontline_user` | `$ic->conversations` and `$ic->intelligence` (calls, alerts, tasks, insights) |
 
-Admin logins get empty lists from the conversation-data endpoints by design. `$ic->intelligence`
+Admin logins and admin keys (reseller or company admin) get empty lists from the conversation-data
+endpoints by design; a frontline user's own key gets that user's data. `$ic->intelligence`
 checks the role once and throws `FrontlineRequiredError` instead of returning empty data.
 `$ic->conversations` throws `WrongLoginError` for an administrator login, and `$ic->accounts`
 throws it for a user login.
@@ -99,8 +102,8 @@ is revoked. Report security vulnerabilities to security@tresic.cloud.
 ```php
 use IntelligenceCloud\Client;
 
-$admin = new Client(apiKey: (string) getenv('IC_API_KEY'));
-$user  = new Client(email: getenv('IC_USER_EMAIL'), password: getenv('IC_USER_PASSWORD'), // deprecated
+$admin = new Client(apiKey: (string) getenv('IC_API_KEY'));      // a reseller admin's key
+$user  = new Client(apiKey: (string) getenv('IC_USER_API_KEY'),  // the frontline user's own key
                     userAgent: 'riverbend-bi-sync/1.0');
 ```
 
@@ -301,11 +304,11 @@ Companies, locations and people are never deleted; deactivate them. Connectors a
 
 ## Conversation layer: `$ic->conversations` (user login)
 
-Sign in as the person. The platform decides what each call returns: a Base User gets their own
-calls, a Base Manager their teams'.
+Use the person's own API key, which they create on the API Keys page of the web app. The platform
+decides what each call returns: a Base User gets their own calls, a Base Manager their teams'.
 
 ```php
-$me = new Client(email: getenv('IC_USER_EMAIL'), password: getenv('IC_USER_PASSWORD'));
+$me = new Client(apiKey: (string) getenv('IC_USER_API_KEY'));
 
 foreach ($me->conversations->calls() as $brief) {       // today, newest first
     echo $brief, "\n";                                   // CallBrief(id='…', when='…'): no content
@@ -797,7 +800,8 @@ final class MyIntegrationTest extends TestCase
 | `FakeApi` | Does |
 |---|---|
 | `new FakeApi(connectorOutcome: 'active', role: 'admin', strict: true)` | A new, empty fake |
-| `client(role: null, asUser: null, ...$clientOptions)` | A real `Client` (role `'admin'` or `'user'`); with `apiKey: FakeApi::FAKE_API_KEY` it uses that key and acts as the reseller admin (any key that passes the client check works; `FakeApi::FAKE_REVOKED_API_KEY` is answered 401 `API_KEY_INVALID`; sign-in, sign-in code routes, `/products` and `/connector-types` answer 403 `API_KEY_NOT_ALLOWED` to a key); other named arguments go to the `Client` constructor; waits do not sleep unless you pass `sleeper`; `httpClient` is refused. `asUser` (role `'user'`): the id or email of a seeded person, so their calls, alerts, tasks and Insights Hub access follow their license and teams (a Base User sees only calls on their own lines, a manager their teams'; Insights Hub answers 403 without the product); clients for the same person share that login's sessions |
+| `FakeApi::newApiKey()` | A fresh fictional key that passes the client check, different every call, so each person in a test has their own: `$api->client(role: 'user', asUser: $email, apiKey: FakeApi::newApiKey())` |
+| `client(role: null, asUser: null, ...$clientOptions)` | A real `Client` (role `'admin'` or `'user'`); with `apiKey: FakeApi::FAKE_API_KEY` it uses that key and never signs in: without a role, or with role `'admin'`, it acts as the reseller admin; with role `'user'` (and `asUser` if you like) it is that frontline user's own key and acts as them, conversation data included. A key belongs to one login: a key already used in the fake for someone else throws `InvalidRequestError`, so give each person their own key with `FakeApi::newApiKey()` (any key that passes the client check works; `FakeApi::FAKE_REVOKED_API_KEY` is answered 401 `API_KEY_INVALID`; sign-in, sign-in code routes, `/products` and `/connector-types` answer 403 `API_KEY_NOT_ALLOWED` to a key); other named arguments go to the `Client` constructor; waits do not sleep unless you pass `sleeper`; `httpClient` is refused. `asUser` (role `'user'`): the id or email of a seeded person, so their calls, alerts, tasks and Insights Hub access follow their license and teams (a Base User sees only calls on their own lines, a manager their teams'; Insights Hub answers 403 without the product); clients for the same person share that login's sessions |
 | `seedCustomer(teams: 1, people: true)` | Riverbend Auto Group through the account layer: teams, Management, two Base Users per team, one manager. Returns `SeededCustomer` (`customer`, `baseUsers`, `managers`, `companyId`, `people`: `SeededPerson` with `userId`, `email`, `license`, `teams`, `lines`; all read-only properties) |
 | `seedCalls(n: 3, locationId: null, day: null, alerts: true, tasks: true, recording: false, topics: false)` | Fictional calls with details, tasks and alerts (555-01xx numbers), each reaching a seeded Base User's line in turn. `recording: true` adds a recording link (an example.com address that expires in two hours); `topics: true` fills topic volumes and rising topics. Returns the call ids, newest first |
 | `$connectorOutcome` | `'active'`, `'connected'`, `'error'` or `'stuck'` (never settles) for connection attempts made after it is set (a connector created or restarted later); it does not change connectors already waiting |
@@ -909,7 +913,9 @@ The counts assume a freshly seeded customer with two Base Users per team and one
 - **New error** `ApiKeyNotAllowedError` (an `ApiError`, status 403). A 401 with a key is an `AuthError`
   with code `API_KEY_INVALID`.
 - **Testing:** `FakeApi::client(apiKey: FakeApi::FAKE_API_KEY)`; `FakeApi::FAKE_REVOKED_API_KEY` for the
-  401 path.
+  401 path; `client(role: 'user', apiKey: FakeApi::newApiKey())` for a frontline user's own key.
+- **Conversation data:** use the frontline user's own key (`IC_USER_API_KEY` in the examples) in place of
+  their email and password.
 
 ## Upgrading from 0.2
 
@@ -987,8 +993,9 @@ and `searchAlerts(alertName:, numbers:, text:, sentiment:, dateFrom:, dateTo:, l
 | `examples/nightly_catch_up.php` | Once-a-day catch-up over the last 48 hours |
 | `examples/after-call-sample.json` | A sample After Call event to post to your receiver locally |
 
-Administrator examples read a reseller admin API key from `IC_API_KEY`; the others, which sign in as a person
-(deprecated password sign-in), read `IC_USER_EMAIL` and `IC_USER_PASSWORD`. The receivers read `IC_WEBHOOK_TOKEN` /
+Administrator examples read a reseller admin API key from `IC_API_KEY`; the others, which act as a person,
+read that person's own API key from `IC_USER_API_KEY` (a frontline user creates it on the web app's API Keys
+page), and fall back to `IC_USER_EMAIL` and `IC_USER_PASSWORD` (deprecated password sign-in) when it is not set. The receivers read `IC_WEBHOOK_TOKEN` /
 `IC_ALERT_WEBHOOK_TOKEN` (at least 32 characters) and `IC_QUEUE_DSN` (a PDO DSN for the shared store). Each
 example uses the fictional customer Riverbend Auto Group.
 

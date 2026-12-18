@@ -9,12 +9,13 @@
  * The First Alert payload is not final: Webhooks::parseFirstAlertEvent reads the alert id (letters,
  * digits, "-" and "_", at most 128 characters) and, when present, the rule, location, call and time;
  * `raw` holds the whole payload. This endpoint takes the alert id, stores it, answers 204, and then
- * fetches the alert and its call with a user login that is in every alert group.
+ * fetches the alert and its call with the own API key of a user who is in every alert group.
  *
  * In order: parse -> if seen, answer 2xx -> store -> remember -> answer 2xx. If the write fails, answer
  * 5xx and do not remember.
  *
- *   IC_ALERT_WEBHOOK_TOKEN=… IC_QUEUE_DSN=… IC_USER_EMAIL=… IC_USER_PASSWORD=… (in the PHP-FPM pool environment)
+ *   IC_ALERT_WEBHOOK_TOKEN=… IC_QUEUE_DSN=… IC_USER_API_KEY=… (in the PHP-FPM pool environment;
+ *   deprecated fallback: IC_USER_EMAIL=… IC_USER_PASSWORD=…)
  */
 
 declare(strict_types=1);
@@ -77,7 +78,11 @@ if (function_exists('fastcgi_finish_request')) {
     fastcgi_finish_request(); // answer now, work afterwards
 }
 
-$ic = new Client(email: (string) getenv('IC_USER_EMAIL'), password: (string) getenv('IC_USER_PASSWORD'));
+// The frontline user's own API key; email and password are the deprecated fallback (retired 31 March 2027).
+$key = (string) getenv('IC_USER_API_KEY');
+$ic = $key !== ''
+    ? new Client(apiKey: $key)
+    : new Client(email: (string) getenv('IC_USER_EMAIL'), password: (string) getenv('IC_USER_PASSWORD'));
 $alert = $ic->intelligence->getAlert($event->alertId, withCall: true); // null when this login can't see it
 if ($alert === null) {
     exit;
