@@ -587,9 +587,11 @@ $admin->webhooks->deleteWebhook($webhookId);                          // its sec
 | `getWebhookDelivery($webhookId, $deliveryId)` | `GET /webhooks/{id}/deliveries/{deliveryId}` | The delivery and its `attempts`, oldest first. The body sent is never returned |
 | `resendWebhookDelivery($webhookId, $deliveryId)` | `POST /webhooks/{id}/deliveries/{deliveryId}/attempts` | A fresh round of retries with the same `webhook-id` and body. 409 while it is still `waiting` or `sending`, or after its body was cleared (30 days); at most 30 an hour per webhook |
 
-Every route needs an administrator login or a key with `calls:write`. A webhook in another company, or
-one that does not exist, is a `NotFoundError`. These routes are rolling out: until they are available on
-your platform they answer 404, and the After Call methods below keep working.
+Every route needs the `calls:write` scope: a key with it, or a reseller admin, customer admin or location
+admin login (location admins for their own locations). Frontline and reseller support logins get 403. A
+webhook outside your login's reach, or one that does not exist, is a `NotFoundError`. These routes are
+rolling out: until they are available on your platform they answer 404, and the After Call methods below
+keep working.
 
 **Deprecated:** `$ic->webhooks->getAfterCallWebhook`, `saveAfterCallWebhook`, `testAfterCallWebhook` and
 `$ic->intelligence->getAfterCallWebhook`, `setAfterCallWebhook`, `testAfterCallWebhook` (the

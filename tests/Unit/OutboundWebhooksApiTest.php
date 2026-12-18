@@ -413,6 +413,34 @@ final class OutboundWebhooksApiTest extends TestCase
         }
     }
 
+    /**
+     * The published spec (docs IDB-3483): reseller admins, customer admins and location admins for their
+     * own locations may use every webhook route; frontline and reseller support logins get 403. The
+     * operation table and the generated method docblocks carry the published summaries.
+     */
+    public function testTheWebhookRoutesCarryThePublishedSummaries(): void
+    {
+        $published = [
+            'listLocationWebhooks' => "List a location's webhooks",
+            'createLocationWebhook' => 'Create a location webhook',
+            'getWebhook' => 'Read a webhook',
+            'updateWebhook' => 'Change a webhook',
+            'deleteWebhook' => 'Delete a webhook',
+            'listWebhookSigningSecrets' => "List a webhook's signing secrets",
+            'createWebhookSigningSecret' => 'Create a new signing secret',
+            'getWebhookSigningSecret' => 'Read a signing secret',
+            'testWebhook' => 'Send a test event',
+            'listWebhookDeliveries' => "List a webhook's deliveries",
+            'getWebhookDelivery' => 'Read a delivery and its attempts',
+            'resendWebhookDelivery' => 'Resend a delivery',
+        ];
+        foreach ($published as $op => $summary) {
+            self::assertSame($summary, \IntelligenceCloud\Internal\SpecTables::OPERATIONS[$op]['summary'], $op);
+            $doc = (string) (new \ReflectionMethod(\IntelligenceCloud\Api\Generated\WebhooksApiBase::class, $op))->getDocComment();
+            self::assertStringStartsWith("/** $summary. `", $doc, "WebhooksApiBase::$op");
+        }
+    }
+
     public function testOffboardingDoesNotRaiseTheNotice(): void
     {
         // The account helpers still read the After Call webhook through the old route (the new routes

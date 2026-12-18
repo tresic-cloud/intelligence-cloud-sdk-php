@@ -4387,7 +4387,7 @@ final class SpecTables
         ],
         'createWebhookSigningSecret' => [
             'tag' => 'Events and webhooks',
-            'summary' => 'Create a signing secret',
+            'summary' => 'Create a new signing secret',
             'pathParams' => ['webhookId'],
             'method' => 'POST',
             'path' => '/webhooks/{webhookId}/signing-secrets',
@@ -4418,7 +4418,7 @@ final class SpecTables
         ],
         'getWebhookSigningSecret' => [
             'tag' => 'Events and webhooks',
-            'summary' => 'View a signing secret',
+            'summary' => 'Read a signing secret',
             'pathParams' => ['webhookId', 'secretId'],
             'method' => 'GET',
             'path' => '/webhooks/{webhookId}/signing-secrets/{secretId}',

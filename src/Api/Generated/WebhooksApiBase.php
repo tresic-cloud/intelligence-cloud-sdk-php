@@ -68,13 +68,13 @@ class WebhooksApiBase
         return $this->c->call('listWebhookSigningSecrets', ['webhookId' => $webhookId], [], null);
     }
 
-    /** Create a signing secret. `POST /webhooks/{webhookId}/signing-secrets` @return array<string,mixed>|null */
+    /** Create a new signing secret. `POST /webhooks/{webhookId}/signing-secrets` @return array<string,mixed>|null */
     public function createWebhookSigningSecret(string $webhookId): ?array
     {
         return $this->c->call('createWebhookSigningSecret', ['webhookId' => $webhookId], [], null);
     }
 
-    /** View a signing secret. `GET /webhooks/{webhookId}/signing-secrets/{secretId}` @return array<string,mixed>|null */
+    /** Read a signing secret. `GET /webhooks/{webhookId}/signing-secrets/{secretId}` @return array<string,mixed>|null */
     public function getWebhookSigningSecret(string $webhookId, string $secretId): ?array
     {
         return $this->c->call('getWebhookSigningSecret', ['webhookId' => $webhookId, 'secretId' => $secretId], [], null);
