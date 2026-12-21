@@ -31,6 +31,25 @@ final class IntelligenceAndWebhookTest extends TestCase
         self::assertSame(['POST /auth/login', 'GET /me'], $this->sent());
     }
 
+    public function testWrongLoginMessagesPointToTheUsersOwnKey(): void
+    {
+        self::assertSame(
+            'This login has role "reseller_admin". Conversation data (calls, alerts, tasks, insights) needs a '
+            . "frontline_user login, such as a frontline user's own API key; admin logins get empty lists.",
+            (new FrontlineRequiredError('reseller_admin'))->getMessage(),
+        );
+        self::assertSame(
+            'This login has role "customer_admin". Conversation helpers need a user login: a frontline user\'s own API key '
+            . '(the person whose calls, tasks and alerts you want), or their sign-in.',
+            (new \IntelligenceCloud\Exception\WrongLoginError('customer_admin', 'user'))->getMessage(),
+        );
+        self::assertSame(
+            'This login has role "frontline_user". Account helpers need an administrator login: create the client with '
+            . "an administrator's API key.",
+            (new \IntelligenceCloud\Exception\WrongLoginError('frontline_user', 'admin'))->getMessage(),
+        );
+    }
+
     public function testSearchCallsMapsPhoneToSearchAndCachesWhoami(): void
     {
         $page = fn () => self::json(200, ['data' => ['summary' => ['total_calls' => 0], 'calls' => []], 'meta' => ['has_more' => false]]);
