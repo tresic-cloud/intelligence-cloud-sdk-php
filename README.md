@@ -599,7 +599,8 @@ keep working.
 `createLocationWebhook`, `testWebhook` and `resendWebhookDelivery` are never repeated after a 5xx or a lost
 answer (reads, updates and deletes are, as described under [Retries](#retries)); read the webhook or the
 delivery log before you try again. `createWebhookSigningSecret` sends an `Idempotency-Key` (pass
-`$idempotencyKey` to choose it) and is retried like user create. If an earlier try already made the secret
+`$idempotencyKey` to choose it: non-blank, no control characters, or `InvalidRequestError` before anything is
+sent) and is retried like user create. If an earlier try already made the secret
 and only its answer was lost, the API answers `409 SECRET_ALREADY_CREATED` with the secret's address; the SDK
 then reads that secret (an audited view) and returns it, without `previous`. Any other 409 is thrown as
 `ConflictError`, whose `$location` holds the `Location` header when there is one.

@@ -237,6 +237,36 @@ final class OutboundWebhooksApiTest extends TestCase
         self::assertSame('my-key-1', $this->request(2)->getHeaderLine('Idempotency-Key'));
     }
 
+    /** @return iterable<string,array{string}> */
+    public static function unusableKeys(): iterable
+    {
+        // A blank header is no key to the API: a retry after a 5xx could then make a second secret.
+        yield 'empty' => [''];
+        yield 'blank' => ['   '];
+        yield 'a line break' => ["key\r\nX-Other: 1"];
+        yield 'a control character' => ["key\x00"];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('unusableKeys')]
+    public function testAnUnusableIdempotencyKeyIsRefusedBeforeSending(string $key): void
+    {
+        $ic = $this->scripted([self::login(), new \GuzzleHttp\Psr7\Response(502), self::json(201, ['data' => self::createdSecret()])]);
+        try {
+            $ic->webhooks->createWebhookSigningSecret(self::HOOK, $key);
+            self::fail('expected InvalidRequestError');
+        } catch (InvalidRequestError $e) {
+            self::assertStringContainsString('idempotencyKey', $e->getMessage());
+        }
+        self::assertSame([], array_values(array_filter($this->sent(), static fn (string $s) => str_starts_with($s, 'POST /webhooks/'))), 'nothing is sent');
+    }
+
+    public function testAKeyWithInnerSpacesIsSentAsGiven(): void
+    {
+        $ic = $this->scripted([self::login(), self::json(201, ['data' => self::createdSecret()])]);
+        $ic->webhooks->createWebhookSigningSecret(self::HOOK, 'rotation 2026-12-21');
+        self::assertSame('rotation 2026-12-21', $this->request(1)->getHeaderLine('Idempotency-Key'));
+    }
+
     public function testCreatingASecretRetriesA5xxWithTheSameKey(): void
     {
         // The request carries an Idempotency-Key, so the API never makes a second secret for it.

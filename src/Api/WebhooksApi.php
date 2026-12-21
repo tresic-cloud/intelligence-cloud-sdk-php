@@ -7,6 +7,7 @@ namespace IntelligenceCloud\Api;
 use IntelligenceCloud\Api\Generated\WebhooksApiBase;
 use IntelligenceCloud\Client;
 use IntelligenceCloud\Exception\ConflictError;
+use IntelligenceCloud\Exception\InvalidRequestError;
 
 /**
  * Webhooks operations. Method names are the spec's operationIds.
@@ -86,6 +87,8 @@ final class WebhooksApi extends WebhooksApiBase
      * Create a new signing secret. `POST /webhooks/{webhookId}/signing-secrets`. The previous secret
      * keeps signing for 24 hours. Always sends an Idempotency-Key (a new UUID unless you pass one),
      * reused on retries, so a network failure or 5xx is retried without making a second secret.
+     * A key you pass must be non-blank, without control characters (InvalidRequestError otherwise,
+     * nothing sent): a blank header is no key to the API, and a retry could then make a second secret.
      *
      * If the API answers that this key already made a secret (409 `SECRET_ALREADY_CREATED`: an
      * earlier try made it and its reply was lost), the SDK reads that secret at the address the API
@@ -96,6 +99,9 @@ final class WebhooksApi extends WebhooksApiBase
      */
     public function createWebhookSigningSecret(string $webhookId, ?string $idempotencyKey = null): ?array
     {
+        if ($idempotencyKey !== null && (trim($idempotencyKey) === '' || preg_match('/[\x00-\x1F\x7F]/', $idempotencyKey) === 1)) {
+            throw new InvalidRequestError('createWebhookSigningSecret: idempotencyKey must be non-blank text without control characters (a UUID is best), or left out for a new one.');
+        }
         $key = $idempotencyKey ?? Client::uuid4();
         try {
             return $this->c->call('createWebhookSigningSecret', ['webhookId' => $webhookId], [], null, [
