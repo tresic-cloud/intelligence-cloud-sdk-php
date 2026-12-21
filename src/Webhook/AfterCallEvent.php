@@ -8,6 +8,10 @@ namespace IntelligenceCloud\Webhook;
  * An After Call webhook delivery (`type: end_of_call_summary`), projected to the published
  * schema. `$callId` is the same id as GET /calls/{callId}: de-duplicate on it, and fetch full
  * detail with getCall($event->callId).
+ *
+ * A personal webhook's event also carries `$recipient` (the person it belongs to; null on a location
+ * webhook) and, for a company whose email content policy is restricted, `$content` `restricted`: the
+ * caller's and callee's names and numbers and the summary are then left out.
  */
 final class AfterCallEvent
 {
@@ -30,7 +34,15 @@ final class AfterCallEvent
         public readonly array $raw,
         /** @internal the RFC 8785 text of the projected event the delivery key is hashed from */
         public readonly ?string $canonical = null,
+        public readonly ?EventRecipient $recipient = null,
+        public readonly string $content = FirstAlertEvent::CONTENT_FULL,
     ) {
+    }
+
+    /** True for the restricted body (`content: "restricted"`). */
+    public function isRestricted(): bool
+    {
+        return $this->content === FirstAlertEvent::CONTENT_RESTRICTED;
     }
 
     /** @deprecated Read the property `$callType`. */

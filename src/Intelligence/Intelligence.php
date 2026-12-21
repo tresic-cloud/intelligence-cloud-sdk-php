@@ -7,6 +7,7 @@ namespace IntelligenceCloud\Intelligence;
 use IntelligenceCloud\Api\Mappings;
 use IntelligenceCloud\Internal\Text;
 use IntelligenceCloud\Client;
+use IntelligenceCloud\Api\FirstAlertApi;
 use IntelligenceCloud\Exception\InvalidRequestError;
 use IntelligenceCloud\Exception\FrontlineRequiredError;
 use IntelligenceCloud\Internal\Ids;
@@ -381,8 +382,24 @@ final class Intelligence
         return new WebhookTestResult((bool) ($d['success'] ?? false), isset($d['http_status']) ? (int) $d['http_status'] : null);
     }
 
-    /** The First Alert location webhook URL, or null. */
+    /**
+     * The First Alert location webhook URL, or null.
+     *
+     * @deprecated Use `$ic->webhooks->listLocationWebhooks($locationId)` (the webhook whose `events` has
+     *             `first_alert_triggered`). Removed in the next major version.
+     */
     public function getFirstAlertWebhook(string $locationId): ?string
+    {
+        FirstAlertApi::webhookUrlNotice();
+        return $this->firstAlertWebhookUrl($locationId);
+    }
+
+    /**
+     * getFirstAlertWebhook without the deprecation notice, for the SDK's own helpers.
+     *
+     * @internal
+     */
+    public function firstAlertWebhookUrl(string $locationId): ?string
     {
         $url = (Client::unwrap($this->c->firstAlert->getFirstAlertConfig($locationId)) ?? [])['webhook_url'] ?? null;
         return is_string($url) && $url !== '' ? $url : null;
@@ -391,9 +408,23 @@ final class Intelligence
     /**
      * Set (or clear with null) the First Alert location webhook. Monitored numbers are kept.
      *
+     * @deprecated Use `$ic->webhooks->createLocationWebhook($locationId, ['url' => $url, 'events' => ['first_alert_triggered']])`,
+     *             then `updateWebhook($webhookId, [...])` or `deleteWebhook($webhookId)`. Removed in the next major version.
      * @return array<string,mixed>|null
      */
     public function setFirstAlertWebhook(string $locationId, #[\SensitiveParameter] ?string $url): ?array
+    {
+        FirstAlertApi::webhookUrlNotice();
+        return $this->saveFirstAlertWebhookUrl($locationId, $url);
+    }
+
+    /**
+     * setFirstAlertWebhook without the deprecation notice, for the SDK's own helpers.
+     *
+     * @internal
+     * @return array<string,mixed>|null
+     */
+    public function saveFirstAlertWebhookUrl(string $locationId, #[\SensitiveParameter] ?string $url): ?array
     {
         if ($url !== null) {
             self::https($url);
@@ -406,10 +437,15 @@ final class Intelligence
         return Client::unwrap($this->c->firstAlert->saveFirstAlertConfig($locationId, ['webhook_url' => $url, 'connector_mappings' => $mappings]));
     }
 
-    /** Send a test to $url (default: the saved URL). */
+    /**
+     * Send a test to $url (default: the saved URL).
+     *
+     * @deprecated Use `$ic->webhooks->testWebhook($webhookId)`. Removed in the next major version.
+     */
     public function testFirstAlertWebhook(string $locationId, #[\SensitiveParameter] ?string $url = null): WebhookTestResult
     {
-        $target = $url ?? $this->getFirstAlertWebhook($locationId);
+        FirstAlertApi::webhookUrlNotice();
+        $target = $url ?? $this->firstAlertWebhookUrl($locationId);
         if ($target === null || $target === '') {
             throw new InvalidRequestError('No First Alert webhook URL is set for this location.');
         }

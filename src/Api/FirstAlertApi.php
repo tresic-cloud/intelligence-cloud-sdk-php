@@ -11,9 +11,19 @@ use IntelligenceCloud\Exception\InvalidRequestError;
 /**
  * First Alert operations. The location config PUT is a full replacement that clears
  * `webhook_url` when it is left out: the number helpers always resend it.
+ *
+ * The config's `webhook_url` and `testFirstAlertWebhook` are deprecated: the First Alert location
+ * address is now a webhook carrying `first_alert_triggered` (`$ic->webhooks->createLocationWebhook`),
+ * tested with `$ic->webhooks->testWebhook`. They still work until they are removed, no sooner than 90
+ * days after the notice, in a new major SDK version. The monitored numbers stay on the config.
  */
 final class FirstAlertApi extends FirstAlertApiBase
 {
+    /** The one deprecation notice the First Alert webhook address methods raise, once per process. */
+    public const WEBHOOK_URL_DEPRECATION = 'The First Alert webhook address methods ($ic->intelligence->getFirstAlertWebhook, setFirstAlertWebhook, testFirstAlertWebhook and $ic->firstAlert->testFirstAlertWebhook: webhook_url and test-webhook on the First Alert configuration) are deprecated: they are removed no sooner than 90 days after the notice, in a new major SDK version. Use $ic->webhooks->createLocationWebhook with a webhook carrying first_alert_triggered, listLocationWebhooks, updateWebhook or deleteWebhook, and testWebhook; see the SDK README, "Webhooks". The monitored numbers stay on the First Alert configuration.';
+
+    private static bool $webhookUrlWarned = false;
+
     /**
      * Full replacement of monitored numbers AND webhook_url. `webhook_url` must be present (null
      * clears it). Prefer the add/remove/set helpers.
@@ -33,12 +43,37 @@ final class FirstAlertApi extends FirstAlertApiBase
      * Test the alert webhook. `POST /locations/{locationId}/first-alert/config/test-webhook`. The body
      * carries the webhook address, which is a secret: it is kept out of exception traces.
      *
+     * @deprecated Use `$ic->webhooks->testWebhook($webhookId)`: it sends the real event's shape, signed.
+     *             Removed in the next major version.
      * @param array<string,mixed> $body
      * @return array<string,mixed>|null
      */
     public function testFirstAlertWebhook(string $locationId, #[\SensitiveParameter] array $body): ?array
     {
+        self::webhookUrlNotice();
         return $this->c->call('testFirstAlertWebhook', ['locationId' => $locationId], [], $body);
+    }
+
+    /**
+     * One silenced E_USER_DEPRECATED per process (`@trigger_error`), as for the After Call
+     * automation methods: it reaches error handlers and logs but is never displayed.
+     *
+     * @internal
+     */
+    public static function webhookUrlNotice(): void
+    {
+        if (!self::$webhookUrlWarned) {
+            self::$webhookUrlWarned = true;
+            @trigger_error(self::WEBHOOK_URL_DEPRECATION, E_USER_DEPRECATED);
+        }
+    }
+
+    /**
+     * @internal Lets the SDK's own tests see the notice again; not part of the API.
+     */
+    public static function resetDeprecationNoticeForTests(): void
+    {
+        self::$webhookUrlWarned = false;
     }
 
     /**

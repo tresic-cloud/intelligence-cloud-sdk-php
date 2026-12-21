@@ -4269,6 +4269,154 @@ final class SpecTables
                 ],
             ],
         ],
+        'listUserWebhooks' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'List a person\'s webhooks',
+            'pathParams' => ['locationId', 'userId'],
+            'method' => 'GET',
+            'path' => '/locations/{locationId}/users/{userId}/webhooks',
+            'query' => [],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'a' => [
+                            'o' => [
+                                'id' => 1,
+                                'owner' => [
+                                    'o' => [
+                                        'type' => 1,
+                                        'location_id' => 1,
+                                        'user_id' => 1,
+                                    ],
+                                ],
+                                'url' => 1,
+                                'events' => [
+                                    'a' => 1,
+                                ],
+                                'enabled' => 1,
+                                'receiver_drops_duplicates' => 1,
+                                'signing_secret' => 1,
+                                'signing_secret_last4' => 1,
+                                'created_at' => 1,
+                                'updated_at' => 1,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'createUserWebhook' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'Create a personal webhook for a person',
+            'pathParams' => ['locationId', 'userId'],
+            'method' => 'POST',
+            'path' => '/locations/{locationId}/users/{userId}/webhooks',
+            'query' => [],
+            'body' => ['enabled', 'events', 'receiver_drops_duplicates', 'url'],
+            'hasBody' => true,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'id' => 1,
+                            'owner' => [
+                                'o' => [
+                                    'type' => 1,
+                                    'location_id' => 1,
+                                    'user_id' => 1,
+                                ],
+                            ],
+                            'url' => 1,
+                            'events' => [
+                                'a' => 1,
+                            ],
+                            'enabled' => 1,
+                            'receiver_drops_duplicates' => 1,
+                            'signing_secret' => 1,
+                            'signing_secret_last4' => 1,
+                            'created_at' => 1,
+                            'updated_at' => 1,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'listMyWebhooks' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'List your own webhooks',
+            'pathParams' => [],
+            'method' => 'GET',
+            'path' => '/me/webhooks',
+            'query' => [],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'a' => [
+                            'o' => [
+                                'id' => 1,
+                                'owner' => [
+                                    'o' => [
+                                        'type' => 1,
+                                        'location_id' => 1,
+                                        'user_id' => 1,
+                                    ],
+                                ],
+                                'url' => 1,
+                                'events' => [
+                                    'a' => 1,
+                                ],
+                                'enabled' => 1,
+                                'receiver_drops_duplicates' => 1,
+                                'signing_secret' => 1,
+                                'signing_secret_last4' => 1,
+                                'created_at' => 1,
+                                'updated_at' => 1,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'createMyWebhook' => [
+            'tag' => 'Events and webhooks',
+            'summary' => 'Create your own personal webhook',
+            'pathParams' => [],
+            'method' => 'POST',
+            'path' => '/me/webhooks',
+            'query' => [],
+            'body' => ['enabled', 'events', 'receiver_drops_duplicates', 'url'],
+            'hasBody' => true,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'id' => 1,
+                            'owner' => [
+                                'o' => [
+                                    'type' => 1,
+                                    'location_id' => 1,
+                                    'user_id' => 1,
+                                ],
+                            ],
+                            'url' => 1,
+                            'events' => [
+                                'a' => 1,
+                            ],
+                            'enabled' => 1,
+                            'receiver_drops_duplicates' => 1,
+                            'signing_secret' => 1,
+                            'signing_secret_last4' => 1,
+                            'created_at' => 1,
+                            'updated_at' => 1,
+                        ],
+                    ],
+                ],
+            ],
+        ],
         'getWebhook' => [
             'tag' => 'Events and webhooks',
             'summary' => 'Read a webhook',
@@ -4626,8 +4774,85 @@ final class SpecTables
                         'connector_id' => 1,
                     ],
                 ],
+                'recipient' => [
+                    'o' => [
+                        'user_id' => 1,
+                    ],
+                ],
+                'content' => 1,
             ],
         ],
-        'firstAlert' => 1,
+        'firstAlert' => [
+            'o' => [
+                'version' => 1,
+                'type' => 1,
+                'is_test' => 1,
+                'content' => 1,
+                'timestamp' => 1,
+                'recipient' => [
+                    'o' => [
+                        'user_id' => 1,
+                    ],
+                ],
+                'location' => [
+                    'o' => [
+                        'id' => 1,
+                        'company_id' => 1,
+                        'connector_id' => 1,
+                    ],
+                ],
+                'alert' => [
+                    'o' => [
+                        'id' => 1,
+                        'status' => 1,
+                        'created_at' => 1,
+                        'link' => 1,
+                        'rule_name' => 1,
+                        'rules' => [
+                            'a' => [
+                                'o' => [
+                                    'id' => 1,
+                                    'name' => 1,
+                                    'priority' => 1,
+                                    'matched' => [
+                                        'a' => 1,
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+                'call' => [
+                    'o' => [
+                        'id' => 1,
+                        'caller_name' => 1,
+                        'caller_number' => 1,
+                        'callee_name' => 1,
+                        'callee_number' => 1,
+                        'direction' => 1,
+                        'duration_seconds' => 1,
+                        'started_at' => 1,
+                    ],
+                ],
+                'sentiment' => [
+                    'o' => [
+                        'label' => 1,
+                        'score' => 1,
+                    ],
+                ],
+                'summary' => [
+                    'o' => [
+                        'subject' => 1,
+                        'text' => 1,
+                    ],
+                ],
+                'keywords' => [
+                    'a' => 1,
+                ],
+                'topics' => [
+                    'a' => 1,
+                ],
+            ],
+        ],
     ];
 }

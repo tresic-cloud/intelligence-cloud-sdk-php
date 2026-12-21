@@ -2842,8 +2842,9 @@ final class Accounts
                     $c->call('saveAfterCallWebhook', ['locationId' => $t->locationId], [], ['webhook_url' => (string) $hook['webhook_url'], 'enabled' => false]);
                     $out['hooks'][] = $t->locationId;
                 }
-                if ($c->intelligence->getFirstAlertWebhook($t->locationId)) {
-                    $c->intelligence->setFirstAlertWebhook($t->locationId, null);
+                // The First Alert webhook address (deprecated for callers the same way), without the notice.
+                if ($c->intelligence->firstAlertWebhookUrl($t->locationId)) {
+                    $c->intelligence->saveFirstAlertWebhookUrl($t->locationId, null);
                     $out['fa'][] = $t->locationId;
                 }
             }

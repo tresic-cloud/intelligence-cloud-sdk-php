@@ -89,11 +89,11 @@ final class Client
     public const PASSWORD_DEPRECATION = 'Signing in with an email and password is deprecated and will be retired on 31 March 2027. Use an API key: see https://docs.intelligence.cloud/sdk/moving-from-0-3';
 
     /**
-     * Operations the platform never accepts with an API key (sign-in and sign-in codes). The client
-     * refuses them before sending. Setting `mfa_enforced` with updateCompany is refused the same way.
+     * Operations the platform never accepts with an API key (sign-in, sign-in codes, and a person's
+     * own webhooks on /me/webhooks: a key is not a person). The client refuses them before sending. Setting `mfa_enforced` with updateCompany is refused the same way.
      * Any other 403 API_KEY_NOT_ALLOWED from the platform becomes ApiKeyNotAllowedError.
      */
-    private const REFUSED_WITH_KEY = ['login', 'refresh', 'logout', 'getCompaniesMfaSummary'];
+    private const REFUSED_WITH_KEY = ['login', 'refresh', 'logout', 'getCompaniesMfaSummary', 'listMyWebhooks', 'createMyWebhook'];
 
     private static bool $passwordWarned = false;
     public const DEFAULT_BASE_URL = 'https://app.intelligence.cloud/api/v1';
