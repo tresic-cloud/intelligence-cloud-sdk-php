@@ -4,7 +4,7 @@
 
 ### What changed for callers
 
-Nothing breaks. Signed webhooks and the new webhook routes of the platform (IDB-2901). The routes are rolling
+Nothing breaks. Signed webhooks and the new webhook routes of the platform (IDB-2901), and a frontline user's own API key reads their conversation data (IDB-3187). The routes are rolling
 out: until they are available on your platform they answer 404 (`NotFoundError`).
 
 - **`Webhooks::verify($body, $headers, $secret, tolerance: 300, now: null)`** checks a request's
