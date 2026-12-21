@@ -693,6 +693,50 @@ final class BodyRules
                 ],
             ],
         ],
+        'createUserWebhook' => [
+            'required' => ['url', 'events'],
+            'fields' => [
+                'url' => [
+                    'type' => 'string',
+                    'format' => 'uri',
+                ],
+                'events' => [
+                    'type' => 'array',
+                    'items' => [
+                        'type' => 'string',
+                        'enum' => ['end_of_call_summary', 'first_alert_triggered'],
+                    ],
+                ],
+                'enabled' => [
+                    'type' => 'boolean',
+                ],
+                'receiver_drops_duplicates' => [
+                    'type' => 'boolean',
+                ],
+            ],
+        ],
+        'createMyWebhook' => [
+            'required' => ['url', 'events'],
+            'fields' => [
+                'url' => [
+                    'type' => 'string',
+                    'format' => 'uri',
+                ],
+                'events' => [
+                    'type' => 'array',
+                    'items' => [
+                        'type' => 'string',
+                        'enum' => ['end_of_call_summary', 'first_alert_triggered'],
+                    ],
+                ],
+                'enabled' => [
+                    'type' => 'boolean',
+                ],
+                'receiver_drops_duplicates' => [
+                    'type' => 'boolean',
+                ],
+            ],
+        ],
         'updateWebhook' => [
             'required' => [],
             'fields' => [

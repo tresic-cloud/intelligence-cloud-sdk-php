@@ -44,6 +44,30 @@ class WebhooksApiBase
         return $this->c->call('createLocationWebhook', ['locationId' => $locationId], [], $body);
     }
 
+    /** List a person's webhooks. `GET /locations/{locationId}/users/{userId}/webhooks` @return array<string,mixed>|null */
+    public function listUserWebhooks(string $locationId, string $userId): ?array
+    {
+        return $this->c->call('listUserWebhooks', ['locationId' => $locationId, 'userId' => $userId], [], null);
+    }
+
+    /** Create a personal webhook for a person. `POST /locations/{locationId}/users/{userId}/webhooks` @return array<string,mixed>|null */
+    public function createUserWebhook(string $locationId, string $userId, array $body): ?array
+    {
+        return $this->c->call('createUserWebhook', ['locationId' => $locationId, 'userId' => $userId], [], $body);
+    }
+
+    /** List your own webhooks. `GET /me/webhooks` @return array<string,mixed>|null */
+    public function listMyWebhooks(): ?array
+    {
+        return $this->c->call('listMyWebhooks', [], [], null);
+    }
+
+    /** Create your own personal webhook. `POST /me/webhooks` @return array<string,mixed>|null */
+    public function createMyWebhook(array $body): ?array
+    {
+        return $this->c->call('createMyWebhook', [], [], $body);
+    }
+
     /** Read a webhook. `GET /webhooks/{webhookId}` @return array<string,mixed>|null */
     public function getWebhook(string $webhookId): ?array
     {

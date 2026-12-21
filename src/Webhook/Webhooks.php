@@ -250,6 +250,8 @@ final class Webhooks
             location: isset($p['location']) && is_array($p['location']) ? $p['location'] : [],
             raw: $p,
             canonical: $canonical,
+            recipient: EventRecipient::of($p),
+            content: EventRecipient::contentOf($p),
         );
     }
 
@@ -328,7 +330,32 @@ final class Webhooks
             isTest: ($body['is_test'] ?? null) === true,
             raw: $body,
             canonical: CanonicalJson::serialize($tree),
+            rules: self::rules($alert['rules'] ?? null),
+            recipient: EventRecipient::of($body),
+            content: EventRecipient::contentOf($body),
         );
+    }
+
+    /**
+     * The rules that fired (`alert.rules`), in the order sent (highest priority first). An entry that
+     * is not an object is skipped; a value that is not a non-empty string reads as null.
+     *
+     * @return list<FirstAlertRule>
+     */
+    private static function rules(mixed $rules): array
+    {
+        if (!is_array($rules) || !array_is_list($rules)) {
+            return [];
+        }
+        $out = [];
+        foreach ($rules as $r) {
+            if (!is_array($r) || ($r !== [] && array_is_list($r))) {
+                continue;
+            }
+            $matched = is_array($r['matched'] ?? null) ? array_values(array_filter($r['matched'], 'is_string')) : [];
+            $out[] = new FirstAlertRule(self::firstString($r['id'] ?? null), self::firstString($r['name'] ?? null), self::firstString($r['priority'] ?? null), $matched);
+        }
+        return $out;
     }
 
     private static function firstString(mixed ...$values): ?string

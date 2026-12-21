@@ -13,6 +13,11 @@ use IntelligenceCloud\Internal\Ids;
 /**
  * Webhooks operations. Method names are the spec's operationIds.
  *
+ * Personal webhooks (IDB-3067): `listUserWebhooks`, `createUserWebhook` (an admin, for a frontline
+ * user at their location) and `listMyWebhooks`, `createMyWebhook` (the signed-in person's own; an API
+ * key is refused with ApiKeyNotAllowedError before sending). A person who is not a frontline user is
+ * refused with ValidationError, `errorCode` `WEBHOOK_OWNER_NOT_ELIGIBLE` (422).
+ *
  * Webhooks (IDB-2901): `listLocationWebhooks`, `createLocationWebhook`, `getWebhook`, `updateWebhook`,
  * `deleteWebhook`; their signing secrets `listWebhookSigningSecrets`, `createWebhookSigningSecret`,
  * `getWebhookSigningSecret`; `testWebhook`; and the delivery log `listWebhookDeliveries` /
@@ -85,6 +90,34 @@ final class WebhooksApi extends WebhooksApiBase
     }
 
     /**
+     * Create a personal webhook for a person. `POST /locations/{locationId}/users/{userId}/webhooks`.
+     * Body as createLocationWebhook. The person must be a frontline user assigned to the location:
+     * anyone else is refused with ValidationError, `errorCode` `WEBHOOK_OWNER_NOT_ELIGIBLE` (422).
+     * The reply carries the first `signing_secret`. The URL is kept out of exception traces.
+     *
+     * @param array<string,mixed> $body
+     * @return array<string,mixed>|null
+     */
+    public function createUserWebhook(string $locationId, string $userId, #[\SensitiveParameter] array $body): ?array
+    {
+        return $this->c->call('createUserWebhook', ['locationId' => $locationId, 'userId' => $userId], [], $body);
+    }
+
+    /**
+     * Create your own personal webhook. `POST /me/webhooks`. Needs a signed-in person: with an API
+     * key the client throws ApiKeyNotAllowedError before sending. Body as createLocationWebhook. A
+     * person who is not a frontline user is refused with ValidationError, `errorCode`
+     * `WEBHOOK_OWNER_NOT_ELIGIBLE` (422). The URL is kept out of exception traces.
+     *
+     * @param array<string,mixed> $body
+     * @return array<string,mixed>|null
+     */
+    public function createMyWebhook(#[\SensitiveParameter] array $body): ?array
+    {
+        return $this->c->call('createMyWebhook', [], [], $body);
+    }
+
+    /**
      * Create a new signing secret. `POST /webhooks/{webhookId}/signing-secrets`. The previous secret
      * keeps signing for 24 hours. Always sends an Idempotency-Key (a new UUID unless you pass one),
      * reused on retries, so a network failure or 5xx is retried without making a second secret.
@@ -121,7 +154,8 @@ final class WebhooksApi extends WebhooksApiBase
 
     /**
      * Change a webhook. `PATCH /webhooks/{webhookId}`: `url`, `events`, `enabled`,
-     * `receiver_drops_duplicates`; a field left out is kept. The URL is kept out of exception traces.
+     * `receiver_drops_duplicates`; a field left out is kept. Switching on a personal webhook whose
+     * person is no longer a frontline user is refused (422 `WEBHOOK_OWNER_NOT_ELIGIBLE`). The URL is kept out of exception traces.
      *
      * @param array<string,mixed> $body
      * @return array<string,mixed>|null

@@ -9,7 +9,7 @@ PHP client for the Intelligence Cloud partner API (`https://app.intelligence.clo
   person their own calls, tasks and alerts; `$ic->intelligence` reads calls, transcripts,
   recordings, alerts, tasks and insights; and the After Call and First Alert webhooks.
 
-Version 0.5.0. PHP 8.2 or later, Composer, Guzzle 7. Changes: `CHANGELOG.md`.
+Version 0.6.0. PHP 8.2 or later, Composer, Guzzle 7. Changes: `CHANGELOG.md`.
 
 SDK documentation: overview https://docs.intelligence.cloud/sdk/, quick start https://docs.intelligence.cloud/sdk/quick-start, every helper https://docs.intelligence.cloud/sdk/reference, events https://docs.intelligence.cloud/sdk/events, client options and errors https://docs.intelligence.cloud/sdk/configuration, downloads and versions https://docs.intelligence.cloud/sdk/downloads, testing https://docs.intelligence.cloud/sdk/testing. The API itself: the guide https://docs.intelligence.cloud/api and the API reference https://docs.intelligence.cloud/reference, built from https://docs.intelligence.cloud/openapi.yaml.
 
@@ -43,7 +43,7 @@ repository:
 ```bash
 unzip php.zip -d vendor-src
 composer config repositories.intelligence-cloud path vendor-src/php
-composer require intelligence-cloud/sdk:0.5.0
+composer require intelligence-cloud/sdk:0.6.0
 ```
 
 Required extensions: `json`, plus what Guzzle needs (`curl` recommended).
@@ -68,7 +68,8 @@ $admin = new Client();   // the same: with no credentials the client reads IC_AP
 - A 401 with a key is final: `AuthError` with code `API_KEY_INVALID` (the key is expired or revoked,
   or its user is deactivated). The client never retries it. Ask for a new key.
 - A request that is not available with a key throws `ApiKeyNotAllowedError`, whose `$operation`
-  names it (`PATCH /companies/{companyId}`). Sign-in, sign-out and sign-in code settings are refused
+  names it (`PATCH /companies/{companyId}`). Sign-in, sign-out, sign-in code settings and a person's own
+  webhooks (`listMyWebhooks`, `createMyWebhook` on `/me/webhooks`: a key is not a person) are refused
   before sending; change sign-in codes in the Admin UI.
 - `$ic->authMethod()` returns `"api_key"` or `"password"`. The key never appears in an error, a
   `var_dump` or a log line: the SDK shows `icl_live_<lookup id>_[REDACTED]`.
@@ -559,7 +560,9 @@ new data.
 ### Configure (admin)
 
 The After Call webhook sends one event per call (`type: end_of_call_summary`) to one HTTPS URL per
-location, for **every call at the location**. A location has at most one webhook for each event.
+location, for **every call at the location**. The First Alert webhook (`type: first_alert_triggered`)
+sends each alert as it fires; it needs `alert_rules:read` to read and `alert_rules:update` to change. A
+location has at most one webhook for each event.
 
 ```php
 $created = $admin->webhooks->createLocationWebhook($locationId, [
@@ -578,9 +581,9 @@ $admin->webhooks->deleteWebhook($webhookId);                          // its sec
 | Method | Route | Notes |
 |---|---|---|
 | `listLocationWebhooks($locationId)` | `GET /locations/{id}/webhooks` | The location's webhooks |
-| `createLocationWebhook($locationId, $body)` | `POST /locations/{id}/webhooks` | `url` (HTTPS), `events`, `enabled` (default true), `receiver_drops_duplicates` (default false). The reply carries `signing_secret`, the only time it comes back without a view. 409 `ConflictError` when the location already has a webhook for that event; `first_alert_triggered` is refused (422 `EVENT_NOT_SUPPORTED`) for now |
+| `createLocationWebhook($locationId, $body)` | `POST /locations/{id}/webhooks` | `url` (HTTPS), `events`, `enabled` (default true), `receiver_drops_duplicates` (default false). The reply carries `signing_secret`, the only time it comes back without a view. 409 `ConflictError` when the location already has a webhook for that event; `first_alert_triggered` is refused (422 `EVENT_NOT_SUPPORTED`) until First Alert is on the webhook routes for your platform |
 | `getWebhook($webhookId)` | `GET /webhooks/{id}` | `id`, `owner`, `url`, `events`, `enabled`, `receiver_drops_duplicates`, `signing_secret_last4`, `created_at`, `updated_at` |
-| `updateWebhook($webhookId, $body)` | `PATCH /webhooks/{id}` | Any of the four fields |
+| `updateWebhook($webhookId, $body)` | `PATCH /webhooks/{id}` | Any of the four fields. Switching on a personal webhook whose person is not a frontline user: 422 `WEBHOOK_OWNER_NOT_ELIGIBLE` |
 | `deleteWebhook($webhookId)` | `DELETE /webhooks/{id}` | Returns null |
 | `listWebhookSigningSecrets($webhookId)` | `GET /webhooks/{id}/signing-secrets` | `id`, `last4`, `created_via`, `created_at`, `expires_at`; never a value |
 | `createWebhookSigningSecret($webhookId, $idempotencyKey = null)` | `POST /webhooks/{id}/signing-secrets` | A new secret that signs at once; `previous` keeps signing until its `expires_at` (24 hours). At most 5 an hour per webhook (`RateLimitError`). Sends an `Idempotency-Key` and is retried (see below) |
@@ -619,13 +622,57 @@ the SDK removes the methods in its next major version. The first call in a proce
 | `saveAfterCallWebhook` / `setAfterCallWebhook($locationId, $url, $enabled)` | `createLocationWebhook($locationId, ['url' => $url, 'events' => ['end_of_call_summary']])`, then `updateWebhook($webhookId, [...])` |
 | `testAfterCallWebhook($locationId)` | `testWebhook($webhookId)` |
 
-The First Alert webhook is set in the location's First Alert configuration, keeping the monitored
-numbers (read-merge-write):
+**Deprecated the same way:** the First Alert webhook address in the location's First Alert configuration
+(`webhook_url` and its `test-webhook` route): `$ic->intelligence->getFirstAlertWebhook`,
+`setFirstAlertWebhook`, `testFirstAlertWebhook` and `$ic->firstAlert->testFirstAlertWebhook`. The First
+Alert location address is now a webhook carrying `first_alert_triggered`. They still work until they are
+removed, no sooner than 90 days after the notice, in a new major SDK version, and raise their own silenced `E_USER_DEPRECATED` notice once per process
+(`FirstAlertApi::WEBHOOK_URL_DEPRECATION`). The configuration itself stays, for the monitored numbers, and
+its helpers (`addMonitoredNumbers` and the others) raise no notice.
+
+| Deprecated | Use |
+|---|---|
+| `getFirstAlertWebhook($locationId)` | `listLocationWebhooks($locationId)`, the webhook whose `events` has `first_alert_triggered` |
+| `setFirstAlertWebhook($locationId, $url)` | `createLocationWebhook($locationId, ['url' => $url, 'events' => ['first_alert_triggered']])`, then `updateWebhook` or `deleteWebhook` |
+| `testFirstAlertWebhook($locationId)` / `$ic->firstAlert->testFirstAlertWebhook` | `testWebhook($webhookId)` |
+
+#### Personal webhooks
+
+A frontline user can have their own First Alert and After Call webhooks (`owner.type` `user`). A personal
+First Alert webhook receives the alerts that person would get by email (a rule of one of their groups fired
+on a call they were on); a personal After Call webhook receives the calls they can see. Their email
+settings do not apply: the webhook's own `enabled` decides. Once created, a personal webhook uses the same
+`getWebhook`, `updateWebhook`, `deleteWebhook`, signing-secret, `testWebhook` and delivery methods as above;
+a frontline user may call them on their own personal webhooks.
 
 ```php
-$admin->intelligence->setFirstAlertWebhook($locationId, 'https://hooks.example.com/ic/alerts/' . getenv('IC_ALERT_WEBHOOK_TOKEN') . '');
-$result = $admin->intelligence->testFirstAlertWebhook($locationId);  // WebhookTestResult {success, httpStatus}
+$created = $admin->webhooks->createUserWebhook($locationId, $userId, [
+    'url' => 'https://hooks.example.com/ic/alerts/' . getenv('IC_ALERT_WEBHOOK_TOKEN'),
+    'events' => ['first_alert_triggered'],
+])['data'];                                   // signing_secret: store it now
 ```
+
+| Method | Route | Notes |
+|---|---|---|
+| `listUserWebhooks($locationId, $userId)` | `GET /locations/{id}/users/{userId}/webhooks` | A person's webhooks. Admin with `calls:read`, plus `first-alert:read` for `first_alert_triggered`; the person must be assigned to the location |
+| `createUserWebhook($locationId, $userId, $body)` | `POST /locations/{id}/users/{userId}/webhooks` | Body as `createLocationWebhook`. Admin with `calls:write`, plus `first-alert:write` for `first_alert_triggered` |
+| `listMyWebhooks()` | `GET /me/webhooks` | The signed-in person's own webhooks |
+| `createMyWebhook($body)` | `POST /me/webhooks` | Creates one for the signed-in person |
+
+- **Frontline users only.** Creating a personal webhook for a person who is not a frontline user, or
+  switching one on with `updateWebhook`, throws `ValidationError` with `$errorCode`
+  `WEBHOOK_OWNER_NOT_ELIGIBLE` (422). Reading, switching off and deleting stay allowed, so a webhook kept
+  after its person's role changed can be removed; it receives nothing.
+- **`listMyWebhooks` and `createMyWebhook` need a signed-in person, not an API key**: with a key the client
+  throws `ApiKeyNotAllowedError` before sending (the platform answers 403 `API_KEY_NOT_ALLOWED` the same
+  way). The only other sign-in this SDK has is the deprecated email and password, retired on 31 March 2027,
+  so a person normally manages their own webhooks in the web app, and an integration uses
+  `listUserWebhooks` / `createUserWebhook` with an admin's key.
+- One webhook per event per person (409 `ConflictError`). `createUserWebhook` and `createMyWebhook` are never
+  repeated after a 5xx or a lost answer.
+- For a company whose email content policy is restricted, a personal webhook receives the restricted body
+  (`content: restricted`; see [Receive First Alert](#receive-first-alert)). A location webhook always
+  receives the full body.
 
 ### Verify
 
@@ -693,6 +740,10 @@ your receiver drops repeats: the platform then also repeats a request whose answ
   256 KB, and 404 for a wrong token.
 - **Treat an event as a notification.** Before you write anything from it into another system, read
   `$ic->intelligence->getCall($event->callId)` with your user login; a `NotFoundError` means drop the event.
+- **A personal After Call webhook's event** is the location event plus `$event->recipient`
+  (`EventRecipient`, `userId`). For a company whose email content policy is restricted it also carries
+  `content: restricted` (`$event->isRestricted()`) and leaves out the caller's and callee's names and
+  numbers and the summary. A location webhook's event has neither: `recipient` is null, `content` `full`.
 - **Store by call id and upsert.** The same call can arrive again (retries, calls with several legs), and
   **a repeated After Call event can carry newer data**: it replaces the earlier one. Store each delivery
   durably under `Deduplicator::upsertKey($event)` (the call id) before acknowledging. Never drop a delivery
@@ -797,14 +848,28 @@ Laravel (`examples/laravel/AfterCallWebhookController.php`) follows the same ord
 
 ### Receive First Alert
 
-The First Alert webhook posts the alert that fired: the alert id, the rule, the location, the call and the
-time. **The First Alert payload is not final yet.** `Webhooks::parseFirstAlertEvent` (also
-`Conversations::parseFirstAlertEvent`) returns a `FirstAlertEvent`: `alertId` (letters, digits, `-` and `_`,
-at most 128 characters, kept as sent, under `alert_id`, else `alert.id`, else `id`; the first present
-decides, and anything else, including a top-level `alert_id` that is not a string, is refused with
-`WebhookPayloadError`), and `rule`, `locationId`, `callId` and `timestamp` when the delivery carries them in
-the shapes known today; `raw` holds the whole payload. Take the alert id, answer 2xx at once, then fetch
-the alert and its call with a login that is in every alert group (`examples/first_alert_webhook_receiver.php`):
+The First Alert webhook posts the alert that fired (`type: first_alert_triggered`): the alert, every rule
+that fired, the location, the call and the time. `Webhooks::parseFirstAlertEvent` (also
+`Conversations::parseFirstAlertEvent`) returns a `FirstAlertEvent`:
+
+- `alertId` (letters, digits, `-` and `_`, at most 128 characters, kept as sent, under `alert_id`, else
+  `alert.id`, else `id`; the first present decides, and anything else, including a top-level `alert_id` that
+  is not a string, is refused with `WebhookPayloadError`), and `rule` (the highest-priority rule's name,
+  `alert.rule_name`), `locationId`, `callId` and `timestamp` when the delivery carries them; `raw` holds the
+  whole payload. Bodies in the shape sent before First Alert moved onto the webhook routes parse as they
+  always did.
+- `rules`: a list of `FirstAlertRule` (`id`, `name`, `priority`: `critical`, `high`, `medium` or `low`,
+  and `matched`, the conditions that matched, for example `Sentiment < -40`), highest priority first;
+  empty when the body has none.
+- `recipient`: an `EventRecipient` (`userId`) on a personal webhook's event; null on a location webhook's.
+- `content`: `restricted` (`FirstAlertEvent::CONTENT_RESTRICTED`, `$event->isRestricted()`) for a personal
+  webhook of a company whose email content policy is restricted, else `full`. A restricted body keeps the
+  alert (id, status, time, link, rule names and priorities) and the call's id, direction, duration and start
+  time, and leaves out names, numbers, matched conditions, sentiment, summary, keywords and topics.
+- Its debug and string forms show only the alert id and time.
+
+Take the alert id, answer 2xx at once, then fetch the alert and its call with a login that is in every
+alert group (`examples/first_alert_webhook_receiver.php`):
 
 ```php
 $event = Webhooks::parseFirstAlertEvent($body);          // WebhookPayloadError: answer 400
@@ -842,7 +907,7 @@ foreach ($user->intelligence->iterAlerts(dateFrom: $wentDown->modify('-30 minute
 `IntelligenceCloud\Testing\FakeApi` is a supported fake API: run your code and your CI with no account and
 no network. It ships with the SDK (`src/Testing`, autoloaded) and needs no development dependency to load;
 the example below uses PHPUnit only because it is a test. `$api->client(role: 'admin' | 'user')` returns a
-real `Client` wired to the fake. The webhook, signing secret and delivery routes of 0.5.0 are not served
+real `Client` wired to the fake. The webhook, signing secret and delivery routes of 0.5.0 and the personal webhook routes of 0.6.0 are not served
 yet (501 `NOT_IMPLEMENTED`); `Webhooks::verify` needs no fake.
 
 ```php
@@ -1014,6 +1079,20 @@ A helper given a company id reads the whole layout first (for a 1-team customer 
 
 The counts assume a freshly seeded customer with two Base Users per team and one manager, alert rules off before `activateAlerts`, a connector that settles at its first check, and the customer passed as an object to `addTeam`. **Each further 10 seconds a new connector takes to settle adds one request per connector** (one status check). At 5 a second a 10-team `addBaseManager` takes about 30 seconds; the client's retries absorb short 429 bursts.
 
+## Moving from 0.5
+
+Nothing breaks. 0.6.0 adds:
+
+- **First Alert events:** `FirstAlertEvent` gains `rules` (`FirstAlertRule`), `recipient`
+  (`EventRecipient`), `content` and `isRestricted()`; `AfterCallEvent` gains `recipient`, `content` and
+  `isRestricted()`. Bodies without them read as before (no rules, no recipient, `full`), with the same keys.
+- **Personal webhooks** on `$ic->webhooks`: `listUserWebhooks`, `createUserWebhook`, `listMyWebhooks`,
+  `createMyWebhook` (see [Personal webhooks](#personal-webhooks)). A refused owner is `ValidationError`
+  with `$errorCode` `WEBHOOK_OWNER_NOT_ELIGIBLE`.
+- **The First Alert webhook address methods are deprecated** (one silenced notice per process). Once your
+  platform has First Alert on the webhook routes, move to a location webhook carrying
+  `first_alert_triggered`; the table under [Configure](#configure-admin) maps each one.
+
 ## Moving from 0.4
 
 Nothing breaks. 0.5.0 adds:
@@ -1078,7 +1157,7 @@ filters as an array.
 | `$ic->locations` | `listVerticals`, `listCompanyLocations` / `iterCompanyLocations`, `createLocation`, `getLocation`, `updateLocation`, `deactivateLocation`, `reactivateLocation`; helpers `addProducts`, `removeProducts`, `findLocation` |
 | `$ic->groups` | `listUserGroups` / `iterUserGroups`, `createUserGroup`, `getUserGroup`, `updateUserGroup`, `deleteUserGroup`, `getUserGroupMembership`, `setUserGroupMembership`; helpers `addMembers`, `removeMembers`, `addUserToGroups`, `removeUserFromGroups`, `userGroupIds`, `findGroup` |
 | `$ic->connectors` | `listConnectorTypes`, `testConnector`, `listLocationConnectors` / `iterLocationConnectors`, `createConnector`, `getConnector`, `updateConnector`, `deactivateConnector`, `reactivateConnector`, `listCompanyConnectors` / `iterCompanyConnectors`; helpers `waitForStatus`, `findConnector` |
-| `$ic->firstAlert` | `listAlertRules` / `iterAlertRules`, `createAlertRule`, `getAlertRule`, `updateAlertRule`, `deleteAlertRule`, `duplicateAlertRule`, `getFirstAlertConfig`, `saveFirstAlertConfig`, `testFirstAlertWebhook`, `getAlertNotificationPreferences`, `setAlertEmailPreferences`, `setAlertDigestPreferences`; helpers `addMonitoredNumbers`, `removeMonitoredNumbers`, `setMonitoredNumbers`, `addRuleGroups`, `removeRuleGroups`, `findRule` |
+| `$ic->firstAlert` | `listAlertRules` / `iterAlertRules`, `createAlertRule`, `getAlertRule`, `updateAlertRule`, `deleteAlertRule`, `duplicateAlertRule`, `getFirstAlertConfig`, `saveFirstAlertConfig`, `testFirstAlertWebhook` (deprecated), `getAlertNotificationPreferences`, `setAlertEmailPreferences`, `setAlertDigestPreferences`; helpers `addMonitoredNumbers`, `removeMonitoredNumbers`, `setMonitoredNumbers`, `addRuleGroups`, `removeRuleGroups`, `findRule` |
 | `$ic->insightsHub` | `getInsightsHubSetup`, `saveInsightsHubSetup`, `updateInsightsHubSetup`, `getInsightsHubConfig`, `updateInsightsHubConfig`, `getUserInsightsHubAccess`; helpers `addNumbers`, `removeNumbers`, `setNumbers`, `addGroups`, `removeGroups` |
 | `$ic->users` | `listCompanyUsers` / `iterCompanyUsers`, `createCompanyUser`, `getCompanyUser`, `updateCompanyUser`, `deactivateCompanyUser`, `reactivateCompanyUser`, `resendInvitation`, `resetPassword`, `getUserNumberMappings`, `setUserNumberMappings`, `listLocationUsers` / `iterLocationUsers`, `getLocationUser`; helpers `findUserByEmail`, `addLocations`, `removeLocations`, `userNumbers`, `addNumbers`, `removeNumbers`, `setNumbers` |
 | `$ic->afterCallSettings` | `getUserAfterCallSettings`, `updateUserAfterCallSettings` |
@@ -1087,13 +1166,13 @@ filters as an array.
 | `$ic->alerts` | `listAlerts` / `iterAlerts`, `getAlertsDashboard` |
 | `$ic->tasks` | `listTasks` / `iterTasks` |
 | `$ic->insights` | `getInsightsDashboard`, `listTopicCalls` / `iterTopicCalls` |
-| `$ic->webhooks` | `listLocationWebhooks`, `createLocationWebhook`, `getWebhook`, `updateWebhook`, `deleteWebhook`, `listWebhookSigningSecrets`, `createWebhookSigningSecret`, `getWebhookSigningSecret`, `testWebhook`, `listWebhookDeliveries` / `iterWebhookDeliveries`, `getWebhookDelivery`, `resendWebhookDelivery`; deprecated `getAfterCallWebhook`, `saveAfterCallWebhook`, `testAfterCallWebhook` |
-| `$ic->intelligence` | `whoami`, `requireFrontline`, `searchCalls` / `iterCalls`, `getCall`, `getTranscript`, `getRecordingUrl`, `searchAlerts` / `iterAlerts`, `getAlert($alertId, withCall: false)`, `getAlertsDashboard`, `listTasks` / `iterTasks`, `getInsightsDashboard`, `listTopicCalls` / `iterTopicCalls`, `getAfterCallWebhook`, `setAfterCallWebhook`, `testAfterCallWebhook` (these three deprecated), `getFirstAlertWebhook`, `setFirstAlertWebhook`, `testFirstAlertWebhook` |
+| `$ic->webhooks` | `listLocationWebhooks`, `createLocationWebhook`, `listUserWebhooks`, `createUserWebhook`, `listMyWebhooks`, `createMyWebhook`, `getWebhook`, `updateWebhook`, `deleteWebhook`, `listWebhookSigningSecrets`, `createWebhookSigningSecret`, `getWebhookSigningSecret`, `testWebhook`, `listWebhookDeliveries` / `iterWebhookDeliveries`, `getWebhookDelivery`, `resendWebhookDelivery`; deprecated `getAfterCallWebhook`, `saveAfterCallWebhook`, `testAfterCallWebhook` |
+| `$ic->intelligence` | `whoami`, `requireFrontline`, `searchCalls` / `iterCalls`, `getCall`, `getTranscript`, `getRecordingUrl`, `searchAlerts` / `iterAlerts`, `getAlert($alertId, withCall: false)`, `getAlertsDashboard`, `listTasks` / `iterTasks`, `getInsightsDashboard`, `listTopicCalls` / `iterTopicCalls`, `getAfterCallWebhook`, `setAfterCallWebhook`, `testAfterCallWebhook`, `getFirstAlertWebhook`, `setFirstAlertWebhook`, `testFirstAlertWebhook` (these six deprecated) |
 | `$ic->accounts` | see [Account layer](#account-layer-ic-accounts-admin): `createCustomer`, `getCustomer`, `addTeam`, `setAlerts`, `setConnector`, `addBaseUser`, `addBaseManager`, `addIntegrationUser`, `changeLicense`, `moveUser`, `changeLine`, `removeUser`, `activateAlerts`, `sendInvitations`, `listMembers`, `licenseReport`, `syncLines`, `offboardCustomer` |
 | `$ic->conversations` | see [Conversation layer](#conversation-layer-ic-conversations-user-login): `me`, `teams`, `calls`, `brief`, `transcript`, `recordingLink`, `callerHistory`, `openTasks`, `alerts`, `alert`, `teamView`, `topics`, `reference`, `parseFirstAlertEvent` |
 | `$ic` | `login`, `logout`, `close`, `call($operationId, $path, $query, $body)`, `Client::unwrap($body)` |
 
-Also: `Webhooks::verify`, `Webhooks::parseAfterCallEvent`, `Webhooks::parseFirstAlertEvent`, `Webhooks::upsertKey`, `Webhooks::deliveryKey`, `IntelligenceCloud\\Testing\\FakeApi`, `FirstAlertEvent`, `UnknownEvent`, `Deduplicator`, `DedupStore`,
+Also: `Webhooks::verify`, `Webhooks::parseAfterCallEvent`, `Webhooks::parseFirstAlertEvent`, `Webhooks::upsertKey`, `Webhooks::deliveryKey`, `IntelligenceCloud\\Testing\\FakeApi`, `FirstAlertEvent`, `FirstAlertRule`, `EventRecipient`, `UnknownEvent`, `Deduplicator`, `DedupStore`,
 `InMemoryDedupStore`, `PdoDedupStore`, `Page`, the error classes, and the account-layer value objects in
 `IntelligenceCloud\Accounts` (`CustomerSpec`, `TeamSpec`, `ConnectorSpec`, `PersonSpec`, `AlertSetting`,
 `AlertSettings`, `Customer`, `Team`, `Member`, …) and the conversation-layer ones in

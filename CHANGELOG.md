@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+### What changed for callers
+
+Nothing breaks. First Alert on the webhook model, and personal webhooks (IDB-3509; platform IDB-3067).
+Older First Alert bodies parse as before, and the First Alert configuration's webhook methods keep
+working and now raise a notice.
+
+- **First Alert events:** `FirstAlertEvent::$rules` lists every rule that fired, highest priority first, as
+  `FirstAlertRule` (`id`, `name`, `priority`, `matched`: the conditions that matched; empty when the body has
+  none). `FirstAlertEvent::$recipient` is an `EventRecipient` (`userId`) on a personal webhook's event and
+  null on a location webhook's. `FirstAlertEvent::$content` is `restricted` for a personal webhook of a
+  company whose email content policy is restricted (no names, numbers, matched conditions, sentiment,
+  summary, keywords or topics) and `full` otherwise; `isRestricted()` is the same as a boolean. `alertId`,
+  `rule` (from `alert.rule_name`), `locationId`, `callId`, `timestamp`, the string and debug forms and the
+  delivery key are unchanged; the constructor takes the new values as trailing optional arguments.
+- **After Call events:** `AfterCallEvent::$recipient`, `$content` and `isRestricted()`, read from the
+  optional `recipient` and `content` the published event now lists. A location webhook's event and its
+  delivery key are unchanged.
+- **Personal webhook methods on `$ic->webhooks`:** `listUserWebhooks($locationId, $userId)` and
+  `createUserWebhook($locationId, $userId, $body)` (an admin, for a person at their location; an API key may
+  call them), and `listMyWebhooks()` and `createMyWebhook($body)` (`/me/webhooks`: the signed-in person
+  only; with an API key the client throws `ApiKeyNotAllowedError` before sending). They return the same
+  webhook shape as `listLocationWebhooks` / `createLocationWebhook`. A person who is not a frontline user is
+  refused with `ValidationError`, `$errorCode` `WEBHOOK_OWNER_NOT_ELIGIBLE` (422), on create and on
+  `updateWebhook(..., ['enabled' => true])`. `FakeApi` does not serve them yet (501).
+- **Deprecated:** `$ic->intelligence->getFirstAlertWebhook`, `setFirstAlertWebhook`,
+  `testFirstAlertWebhook` and `$ic->firstAlert->testFirstAlertWebhook` (`webhook_url` and `test-webhook` on
+  the First Alert configuration). The first call in a process raises one silenced `E_USER_DEPRECATED`
+  (`FirstAlertApi::WEBHOOK_URL_DEPRECATION`), naming the replacements: a location webhook carrying
+  `first_alert_triggered`, and `testWebhook`. They are removed no sooner than 90 days after the
+  notice, in a new major SDK version. The configuration stays for the monitored numbers.
+  `offboardCustomer` keeps clearing the address without a notice.
+- The bundled spec tables (docs IDB-3507) add the four personal webhook operations, the
+  `first_alert_triggered` event and the After Call event's `recipient` and `content`.
+- README: "Personal webhooks", "Receive First Alert" and "Moving from 0.5".
+
 ## 0.5.0 (2026-12-21)
 
 ### What changed for callers
