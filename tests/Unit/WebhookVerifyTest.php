@@ -94,6 +94,18 @@ final class WebhookVerifyTest extends TestCase
         self::assertSame(self::ID, Webhooks::verify(self::BODY, self::headers(['webhook-signature' => $signature]), self::SECRET, $tolerance, $now));
     }
 
+    public function testLeadingZerosAreStillWholeSeconds(): void
+    {
+        self::assertSame(self::ID, Webhooks::verify(self::BODY, self::headers(['webhook-timestamp' => '0' . self::TS]), self::SECRET, now: self::TS));
+    }
+
+    public function testEverySecretAndSignatureIsTriedWhenTheLastPairMatches(): void
+    {
+        $old = self::SECRET;
+        $header = self::sign(self::newSecret(), self::ID, self::TS, self::BODY) . ' ' . self::sign(self::newSecret(), self::ID, self::TS, self::BODY) . ' ' . self::SIGNATURE;
+        self::assertSame(self::ID, Webhooks::verify(self::BODY, self::headers(['webhook-signature' => $header]), [self::newSecret(), $old], now: self::TS));
+    }
+
     public function testTheDefaultToleranceIsFiveMinutes(): void
     {
         self::assertSame(300, Webhooks::DEFAULT_TOLERANCE);
@@ -163,7 +175,11 @@ final class WebhookVerifyTest extends TestCase
         yield 'timestamp beyond 64 bits' => [['webhook-timestamp' => '92233720368547758070'], self::BODY, self::TS, $badTs];
         yield 'millisecond timestamp' => [['webhook-timestamp' => self::TS . '000'], self::BODY, self::TS, $tooNew];
         yield 'huge timestamp does not overflow' => [['webhook-timestamp' => '9223372036854775807'], self::BODY, self::TS, $tooNew];
-        yield 'huge negative timestamp' => [['webhook-timestamp' => '-9223372036854775808'], self::BODY, self::TS, $tooOld];
+        // Digits only, as the platform's signer checks: no sender writes a sign.
+        yield 'huge negative timestamp' => [['webhook-timestamp' => '-9223372036854775808'], self::BODY, self::TS, $badTs];
+        yield 'leading plus sign' => [['webhook-timestamp' => '+' . self::TS], self::BODY, self::TS, $badTs];
+        yield 'leading minus sign' => [['webhook-timestamp' => '-' . self::TS], self::BODY, self::TS, $badTs];
+        yield 'minus zero' => [['webhook-timestamp' => '-0'], self::BODY, self::TS, $badTs];
         yield 'only an unknown version' => [['webhook-signature' => 'v2,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE='], self::BODY, self::TS, $nomatch];
         yield 'v1a prefix' => [['webhook-signature' => 'v1a,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE='], self::BODY, self::TS, $nomatch];
         yield 'signature without version' => [['webhook-signature' => 'g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE='], self::BODY, self::TS, $nomatch];

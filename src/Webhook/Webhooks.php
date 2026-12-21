@@ -54,6 +54,7 @@ final class Webhooks
      *   list of secrets. While you switch to a new secret, pass both: the request is accepted when any
      *   secret matches any `v1` signature in `webhook-signature` (for 24 hours after a new secret is
      *   created the platform sends one signature per secret). Signatures are compared in constant time.
+     * - `webhook-timestamp` must be digits only (Unix seconds, no sign).
      * - `$tolerance`: seconds `webhook-timestamp` may be from your clock, in either direction (default
      *   300). Each attempt is signed when it is sent, so a retry carries a fresh timestamp.
      * - `$now`: Unix seconds to check against, for tests; your clock by default.
@@ -97,13 +98,16 @@ final class Webhooks
         }
         $signed = $id . '.' . $ts . '.' . $body;
         $candidates = self::v1Signatures($rawSig);
+        $matched = false;
         foreach ($keys as $key) {
             $expected = hash_hmac('sha256', $signed, $key, true);
+            // Every pair is compared, also after a match, so the time taken does not say which one matched.
             foreach ($candidates as $candidate) {
-                if (hash_equals($expected, $candidate)) {
-                    return $id;
-                }
+                $matched = hash_equals($expected, $candidate) || $matched;
             }
+        }
+        if ($matched) {
+            return $id;
         }
         throw new WebhookSignatureError(WebhookSignatureError::NO_MATCHING_SIGNATURE, 'No signature matches the signing secret: the body was changed (verify the raw body), the secret is wrong, or the request is not from Intelligence Cloud.');
     }
@@ -164,13 +168,16 @@ final class Webhooks
         return '';
     }
 
-    /** A whole number of seconds that fits in 64 bits, or null. */
+    /**
+     * A whole number of seconds that fits in 64 bits, or null. Digits only, as the platform's signer
+     * checks (whsign.Verify): a leading sign is refused, since no sender writes one.
+     */
     private static function unixSeconds(string $raw): ?int
     {
-        if (preg_match('/^([+-]?)0*(\d+)$/', $raw, $m) !== 1) {
+        if (preg_match('/^0*(\d+)$/D', $raw, $m) !== 1) {
             return null;
         }
-        $v = filter_var(($m[1] === '-' ? '-' : '') . $m[2], FILTER_VALIDATE_INT);
+        $v = filter_var($m[1], FILTER_VALIDATE_INT);
         return $v === false ? null : $v;
     }
 

@@ -16,7 +16,7 @@ out: until they are available on your platform they answer 404 (`NotFoundError`)
   300) either way. Tested against the Standard Webhooks specification's vector and every case of the platform's
   own signing library.
 - **New error `WebhookSignatureError`** (an `IntelligenceCloudError`; answer 401) with `$reason`:
-  `missing_headers`, `invalid_timestamp`, `timestamp_too_old`, `timestamp_too_new` or `no_matching_signature`.
+  `missing_headers`, `invalid_timestamp` (not digits only: a leading `+` or `-` is refused, as the platform does), `timestamp_too_old`, `timestamp_too_new` or `no_matching_signature`.
   A secret that is not `whsec_` + standard base64, no secret, or a tolerance under 1 second throws
   `InvalidRequestError`. No message or trace contains the secret, a signature or the body (`#[\SensitiveParameter]`).
 - **Webhook methods on `$ic->webhooks`:** `listLocationWebhooks`, `createLocationWebhook` (its reply carries

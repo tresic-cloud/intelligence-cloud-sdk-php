@@ -11,7 +11,7 @@ namespace IntelligenceCloud\Exception;
  * never contains the secret, a signature or the body.
  *
  * - `missing_headers`: `webhook-id`, `webhook-timestamp` or `webhook-signature` is absent or empty.
- * - `invalid_timestamp`: `webhook-timestamp` is not a whole number of seconds.
+ * - `invalid_timestamp`: `webhook-timestamp` is not a whole number of seconds in digits only (a sign is refused).
  * - `timestamp_too_old` / `timestamp_too_new`: it is further from your clock than the tolerance
  *   (5 minutes by default). A replayed request, or a clock that is wrong: check NTP.
  * - `no_matching_signature`: no `v1` signature matches any of your secrets. The body was changed
