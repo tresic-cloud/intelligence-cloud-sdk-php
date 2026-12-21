@@ -330,6 +330,50 @@ final class OutboundWebhooksApiTest extends TestCase
         self::assertCount(2, $this->history);
     }
 
+    /** @return iterable<string,array{string}> */
+    public static function foreignLocations(): iterable
+    {
+        $base = '/api/v1/webhooks/' . self::HOOK . '/signing-secrets/';
+        yield 'another webhook' => ['/api/v1/webhooks/0193f2a0-0000-7000-8000-000000000999/signing-secrets/' . self::SECRET_ID];
+        yield 'ending in ..' => [$base . '..'];
+        yield 'ending in an encoded slash' => [$base . 'a%2Fb'];
+        yield 'no secret id' => [$base];
+        yield 'a secret id that is not a UUID' => [$base . 'not-a-uuid'];
+        yield 'a UUID without hyphens' => [$base . str_replace('-', '', self::SECRET_ID)];
+        yield 'not under /webhooks' => ['/api/v1/hooks/' . self::HOOK . '/signing-secrets/' . self::SECRET_ID];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('foreignLocations')]
+    public function testAnAlreadyCreatedConflictNamingAnotherAddressIsRaised(string $location): void
+    {
+        $ic = $this->scripted([self::login(), self::json(409, ['error' => ['code' => 'SECRET_ALREADY_CREATED', 'message' => 'm']], ['Location' => $location])]);
+        try {
+            $ic->webhooks->createWebhookSigningSecret(self::HOOK);
+            self::fail('expected ConflictError');
+        } catch (ConflictError $e) {
+            self::assertSame('SECRET_ALREADY_CREATED', $e->errorCode);
+            self::assertSame($location, $e->location);
+        }
+        self::assertCount(2, $this->history, 'no secret is read');
+    }
+
+    /** @return iterable<string,array{string}> */
+    public static function ownLocations(): iterable
+    {
+        yield 'the webhook id in upper case' => ['/api/v1/webhooks/' . strtoupper(self::HOOK) . '/signing-secrets/' . self::SECRET_ID];
+        yield 'without the /api/v1 prefix' => ['/webhooks/' . self::HOOK . '/signing-secrets/' . self::SECRET_ID];
+        yield 'an absolute URL with a query' => ['https://api.example.com/api/v1/webhooks/' . self::HOOK . '/signing-secrets/' . self::SECRET_ID . '?x=1'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('ownLocations')]
+    public function testAnAlreadyCreatedConflictForThisWebhookRecovers(string $location): void
+    {
+        $viewed = ['id' => self::SECRET_ID, 'signing_secret' => self::VALUE, 'last4' => 'LaSw', 'created_via' => 'api', 'created_at' => '2026-12-18T09:00:00Z', 'expires_at' => null];
+        $ic = $this->scripted([self::login(), self::json(409, ['error' => ['code' => 'SECRET_ALREADY_CREATED', 'message' => 'm']], ['Location' => $location]), self::json(200, ['data' => $viewed])]);
+        self::assertSame(self::VALUE, $ic->webhooks->createWebhookSigningSecret(self::HOOK)['data']['signing_secret']);
+        self::assertSame('GET /webhooks/' . self::HOOK . '/signing-secrets/' . self::SECRET_ID, $this->sent()[2]);
+    }
+
     public function testAConflictKeepsTheLocationHeader(): void
     {
         $ic = $this->scripted([self::login(), self::alreadyCreated(), self::error(404, 'NOT_FOUND', 'gone'), self::alreadyCreated()]);

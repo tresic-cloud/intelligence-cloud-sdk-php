@@ -8,6 +8,7 @@ use IntelligenceCloud\Api\Generated\WebhooksApiBase;
 use IntelligenceCloud\Client;
 use IntelligenceCloud\Exception\ConflictError;
 use IntelligenceCloud\Exception\InvalidRequestError;
+use IntelligenceCloud\Internal\Ids;
 
 /**
  * Webhooks operations. Method names are the spec's operationIds.
@@ -92,8 +93,10 @@ final class WebhooksApi extends WebhooksApiBase
      *
      * If the API answers that this key already made a secret (409 `SECRET_ALREADY_CREATED`: an
      * earlier try made it and its reply was lost), the SDK reads that secret at the address the API
-     * names in `Location` and returns it. That reply has no `previous`. Reading a secret is audited
-     * and rate-limited like any view. Any other 409 is thrown as ConflictError.
+     * names in `Location` and returns it, only when that address is this webhook's
+     * `.../webhooks/{webhookId}/signing-secrets/{UUID}`; any other address rethrows the
+     * ConflictError. That reply has no `previous`. Reading a secret is audited and rate-limited like
+     * any view. Any other 409 is thrown as ConflictError.
      *
      * @return array<string,mixed>|null
      */
@@ -108,7 +111,7 @@ final class WebhooksApi extends WebhooksApiBase
                 'headers' => ['Idempotency-Key' => $key],
             ]);
         } catch (ConflictError $e) {
-            $secretId = $e->errorCode === 'SECRET_ALREADY_CREATED' ? self::secretIdFromLocation($e->location) : null;
+            $secretId = $e->errorCode === 'SECRET_ALREADY_CREATED' ? self::secretIdFromLocation($e->location, $webhookId) : null;
             if ($secretId === null) {
                 throw $e;
             }
@@ -136,18 +139,27 @@ final class WebhooksApi extends WebhooksApiBase
         self::$afterCallWarned = false;
     }
 
-    /** The secret id at the end of `.../signing-secrets/{secretId}`, or null for any other address. */
-    private static function secretIdFromLocation(?string $location): ?string
+    /**
+     * The secret id of `.../webhooks/{webhookId}/signing-secrets/{secretId}`, or null for anything else:
+     * no Location, another webhook (its id compared without regard to case), or a secret id that is not
+     * a hyphenated UUID. The query and fragment are ignored; the `/api/v1` prefix may be there or not.
+     */
+    private static function secretIdFromLocation(?string $location, string $webhookId): ?string
     {
         if ($location === null || $location === '') {
             return null;
         }
-        $parts = explode('/', rtrim(explode('?', $location, 2)[0], '/'));
+        $path = explode('#', explode('?', $location, 2)[0], 2)[0];
+        $parts = explode('/', rtrim($path, '/'));
         $n = count($parts);
-        if ($n < 2 || $parts[$n - 2] !== 'signing-secrets' || $parts[$n - 1] === '') {
+        if ($n < 4
+            || $parts[$n - 4] !== 'webhooks'
+            || $parts[$n - 2] !== 'signing-secrets'
+            || strtolower($parts[$n - 3]) !== strtolower($webhookId)
+            || !Ids::isUuid($parts[$n - 1])) {
             return null;
         }
-        return rawurldecode($parts[$n - 1]);
+        return $parts[$n - 1];
     }
 
     /**

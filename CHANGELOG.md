@@ -29,7 +29,8 @@ out: until they are available on your platform they answer 404 (`NotFoundError`)
   retried after a 5xx or an unknown outcome. `createWebhookSigningSecret($webhookId, $idempotencyKey = null)`
   sends an `Idempotency-Key` (a key you pass must be non-blank, with no control characters: `InvalidRequestError`
   otherwise, nothing sent) and is retried: when the API answers `409 SECRET_ALREADY_CREATED` (an earlier try
-  made the secret), it reads and returns that secret. `ConflictError::$location` carries the reply's
+  made the secret) with this webhook's `.../signing-secrets/{UUID}` as its `Location`, it reads and returns that
+  secret; any other address is thrown as the `ConflictError`. `ConflictError::$location` carries the reply's
   `Location` header.
 - **Deprecated:** `$ic->webhooks->getAfterCallWebhook`, `saveAfterCallWebhook`, `testAfterCallWebhook` and
   `$ic->intelligence->getAfterCallWebhook`, `setAfterCallWebhook`, `testAfterCallWebhook`. They work as before;

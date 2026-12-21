@@ -602,7 +602,8 @@ delivery log before you try again. `createWebhookSigningSecret` sends an `Idempo
 `$idempotencyKey` to choose it: non-blank, no control characters, or `InvalidRequestError` before anything is
 sent) and is retried like user create. If an earlier try already made the secret
 and only its answer was lost, the API answers `409 SECRET_ALREADY_CREATED` with the secret's address; the SDK
-then reads that secret (an audited view) and returns it, without `previous`. Any other 409 is thrown as
+then reads that secret (an audited view) and returns it, without `previous`, but only when the address is
+this webhook's `.../webhooks/{webhookId}/signing-secrets/{UUID}`. Any other address, and any other 409, is thrown as
 `ConflictError`, whose `$location` holds the `Location` header when there is one.
 
 **Deprecated:** `$ic->webhooks->getAfterCallWebhook`, `saveAfterCallWebhook`, `testAfterCallWebhook` and
