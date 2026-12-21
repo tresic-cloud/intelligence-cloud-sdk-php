@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (2026-12-21)
+## 0.6.0 (unreleased)
 
 ### What changed for callers
 
@@ -36,6 +36,10 @@ working and now raise a notice.
 - The bundled spec tables (docs IDB-3507) add the four personal webhook operations, the
   `first_alert_triggered` event and the After Call event's `recipient` and `content`.
 - README: "Personal webhooks", "Receive First Alert" and "Moving from 0.5".
+
+## 0.5.0 (2026-12-21)
+
+### What changed for callers
 
 Nothing breaks. Signed webhooks and the new webhook routes of the platform (IDB-2901), and a frontline user's own API key reads their conversation data (IDB-3187). The routes are rolling
 out: until they are available on your platform they answer 404 (`NotFoundError`).

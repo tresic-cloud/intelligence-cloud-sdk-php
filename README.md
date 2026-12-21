@@ -9,7 +9,7 @@ PHP client for the Intelligence Cloud partner API (`https://app.intelligence.clo
   person their own calls, tasks and alerts; `$ic->intelligence` reads calls, transcripts,
   recordings, alerts, tasks and insights; and the After Call and First Alert webhooks.
 
-Version 0.5.0. PHP 8.2 or later, Composer, Guzzle 7. Changes: `CHANGELOG.md`.
+Version 0.6.0. PHP 8.2 or later, Composer, Guzzle 7. Changes: `CHANGELOG.md`.
 
 SDK documentation: overview https://docs.intelligence.cloud/sdk/, quick start https://docs.intelligence.cloud/sdk/quick-start, every helper https://docs.intelligence.cloud/sdk/reference, events https://docs.intelligence.cloud/sdk/events, client options and errors https://docs.intelligence.cloud/sdk/configuration, downloads and versions https://docs.intelligence.cloud/sdk/downloads, testing https://docs.intelligence.cloud/sdk/testing. The API itself: the guide https://docs.intelligence.cloud/api and the API reference https://docs.intelligence.cloud/reference, built from https://docs.intelligence.cloud/openapi.yaml.
 
@@ -43,7 +43,7 @@ repository:
 ```bash
 unzip php.zip -d vendor-src
 composer config repositories.intelligence-cloud path vendor-src/php
-composer require intelligence-cloud/sdk:0.5.0
+composer require intelligence-cloud/sdk:0.6.0
 ```
 
 Required extensions: `json`, plus what Guzzle needs (`curl` recommended).
@@ -907,7 +907,7 @@ foreach ($user->intelligence->iterAlerts(dateFrom: $wentDown->modify('-30 minute
 `IntelligenceCloud\Testing\FakeApi` is a supported fake API: run your code and your CI with no account and
 no network. It ships with the SDK (`src/Testing`, autoloaded) and needs no development dependency to load;
 the example below uses PHPUnit only because it is a test. `$api->client(role: 'admin' | 'user')` returns a
-real `Client` wired to the fake. The webhook, signing secret and delivery routes and the personal webhook routes of 0.5.0 are not served
+real `Client` wired to the fake. The webhook, signing secret and delivery routes of 0.5.0 and the personal webhook routes of 0.6.0 are not served
 yet (501 `NOT_IMPLEMENTED`); `Webhooks::verify` needs no fake.
 
 ```php
@@ -1079,6 +1079,20 @@ A helper given a company id reads the whole layout first (for a 1-team customer 
 
 The counts assume a freshly seeded customer with two Base Users per team and one manager, alert rules off before `activateAlerts`, a connector that settles at its first check, and the customer passed as an object to `addTeam`. **Each further 10 seconds a new connector takes to settle adds one request per connector** (one status check). At 5 a second a 10-team `addBaseManager` takes about 30 seconds; the client's retries absorb short 429 bursts.
 
+## Moving from 0.5
+
+Nothing breaks. 0.6.0 adds:
+
+- **First Alert events:** `FirstAlertEvent` gains `rules` (`FirstAlertRule`), `recipient`
+  (`EventRecipient`), `content` and `isRestricted()`; `AfterCallEvent` gains `recipient`, `content` and
+  `isRestricted()`. Bodies without them read as before (no rules, no recipient, `full`), with the same keys.
+- **Personal webhooks** on `$ic->webhooks`: `listUserWebhooks`, `createUserWebhook`, `listMyWebhooks`,
+  `createMyWebhook` (see [Personal webhooks](#personal-webhooks)). A refused owner is `ValidationError`
+  with `$errorCode` `WEBHOOK_OWNER_NOT_ELIGIBLE`.
+- **The First Alert webhook address methods are deprecated** (one silenced notice per process). Once your
+  platform has First Alert on the webhook routes, move to a location webhook carrying
+  `first_alert_triggered`; the table under [Configure](#configure-admin) maps each one.
+
 ## Moving from 0.4
 
 Nothing breaks. 0.5.0 adds:
@@ -1090,15 +1104,6 @@ Nothing breaks. 0.5.0 adds:
 - **The After Call automation methods are deprecated** (one silenced notice per process). Move to the
   webhook methods before the next major version; the table under [Configure](#configure-admin) maps each
   one.
-- **First Alert events:** `FirstAlertEvent` gains `rules` (`FirstAlertRule`), `recipient`
-  (`EventRecipient`), `content` and `isRestricted()`; `AfterCallEvent` gains `recipient`, `content` and
-  `isRestricted()`. Bodies without them read as before (no rules, no recipient, `full`), with the same keys.
-- **Personal webhooks** on `$ic->webhooks`: `listUserWebhooks`, `createUserWebhook`, `listMyWebhooks`,
-  `createMyWebhook` (see [Personal webhooks](#personal-webhooks)). A refused owner is `ValidationError`
-  with `$errorCode` `WEBHOOK_OWNER_NOT_ELIGIBLE`.
-- **The First Alert webhook address methods are deprecated** (one silenced notice per process). Once your
-  platform has First Alert on the webhook routes, move to a location webhook carrying
-  `first_alert_triggered`; the table under [Configure](#configure-admin) maps each one.
 
 ## Moving from 0.3
 
