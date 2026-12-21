@@ -73,7 +73,7 @@ use Psr\Http\Message\ResponseInterface;
  * - Renews the access token before it expires and once after a 401. Refresh tokens are single
  *   use: the spent one is never sent again, and the new one is stored before it is used.
  * - One retry policy (README "Retries"): a network failure or 5xx on GET, PATCH, PUT, DELETE, user
- *   create (idempotency key), sign-in and renewal is retried with backoff and jitter, up to
+ *   create and signing-secret create (idempotency key), sign-in and renewal is retried with backoff and jitter, up to
  *   `maxRetries`; 429 waits Retry-After up to 60 seconds, a longer one throws RateLimitError at once.
  * - One API request, with its sign-in or renewal, retries and waits, never runs past `deadline` (120 s).
  * - A refresh token is sent again ONLY after a 429 or a failure where the request never left; any
@@ -85,7 +85,7 @@ use Psr\Http\Message\ResponseInterface;
  */
 final class Client
 {
-    public const VERSION = '0.4.1';
+    public const VERSION = '0.5.0';
     public const PASSWORD_DEPRECATION = 'Signing in with an email and password is deprecated and will be retired on 31 March 2027. Use an API key: see https://docs.intelligence.cloud/sdk/moving-from-0-3';
 
     /**
@@ -112,11 +112,11 @@ final class Client
     private readonly string $userAgent;
 
     /** Test endpoints: never pass on server error text. */
-    private const REDACT_ERRORS = ['testConnector', 'testFirstAlertWebhook', 'testAfterCallWebhook', 'saveResellerSmtpSettings', 'testIdentityProvider'];
+    private const REDACT_ERRORS = ['testConnector', 'testFirstAlertWebhook', 'testAfterCallWebhook', 'testWebhook', 'saveResellerSmtpSettings', 'testIdentityProvider'];
     /** Number-mapping writes: a 409 is the extension-conflict check; the SDK replaces its text. */
     private const EXTENSION_CONFLICT = ['setUserNumberMappings', 'updateUserAfterCallSettings'];
-    /** POSTs that are safe to repeat on a 5xx. */
-    private const RETRY_SAFE_POST = ['createCompanyUser'];
+    /** POSTs that are safe to repeat on a 5xx: each carries an Idempotency-Key, reused on every try. */
+    private const RETRY_SAFE_POST = ['createCompanyUser', 'createWebhookSigningSecret'];
 
     public readonly ResellersApi $resellers;
     public readonly CompaniesApi $companies;
@@ -599,8 +599,8 @@ final class Client
 
     /**
      * Send with the retry policy (README "Retries"): a network failure or 5xx is retried up to
-     * maxRetries with backoff when $idempotent (reads, updates, deletes, user create with its
-     * idempotency key, sign-in, token renewal); renewal retries a network failure only when the
+     * maxRetries with backoff when $idempotent (reads, updates, deletes, user create and
+     * signing-secret create with their idempotency key, sign-in, token renewal); renewal retries a network failure only when the
      * request never left ($onlyUnsent) and never a 5xx, so a refresh token is never sent twice. A 429
      * honours Retry-After up to MAX_RETRY_AFTER when $retry429; a longer one is returned at once.
      * Returns the final response; the caller turns a status into an error.
@@ -831,7 +831,7 @@ final class Client
         return match (true) {
             $status === 401 => new AuthError($status, $code, $message, $requestId, $operationId, null, $sdk),
             $status === 404 => new NotFoundError($status, $code, $message, $requestId, $operationId, null, $sdk),
-            $status === 409 => new ConflictError($status, $code, $message, $requestId, $operationId, [], null, $sdk),
+            $status === 409 => new ConflictError($status, $code, $message, $requestId, $operationId, [], null, $sdk, $res->hasHeader('Location') ? $res->getHeaderLine('Location') : null),
             $status === 400, $status === 422 => new ValidationError($status, $code, $message, $requestId, $operationId, null, $sdk),
             $status === 429 => new RateLimitError($status, $code, $message, self::retryAfterSeconds($res), $requestId, $operationId, $sdk),
             default => new ApiError($status, $code, $message, $requestId, $operationId, null, $sdk),

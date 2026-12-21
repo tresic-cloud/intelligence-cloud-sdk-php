@@ -344,7 +344,12 @@ final class Intelligence
 
     // ================================================================ webhook configuration (admin)
 
-    /** The location's After Call webhook (webhook_url, enabled), or null when not set. @return array<string,mixed>|null */
+    /**
+     * The location's After Call webhook (webhook_url, enabled), or null when not set.
+     *
+     * @deprecated Use `$ic->webhooks->listLocationWebhooks($locationId)`. Removed in the next major version.
+     * @return array<string,mixed>|null
+     */
     public function getAfterCallWebhook(string $locationId): ?array
     {
         return Client::unwrap($this->c->webhooks->getAfterCallWebhook($locationId));
@@ -354,6 +359,9 @@ final class Intelligence
      * Set the After Call webhook (HTTPS). It receives every call at the location. Pause with
      * $enabled = false; there is no delete. Treat the URL as a secret.
      *
+     * @deprecated Use `$ic->webhooks->createLocationWebhook($locationId, ['url' => $url, 'events' => ['end_of_call_summary']])`,
+     *             then `updateWebhook($webhookId, ['enabled' => false])` to pause or `deleteWebhook($webhookId)`.
+     *             Removed in the next major version.
      * @return array<string,mixed>|null
      */
     public function setAfterCallWebhook(string $locationId, #[\SensitiveParameter] string $url, bool $enabled = true): ?array
@@ -362,7 +370,11 @@ final class Intelligence
         return Client::unwrap($this->c->webhooks->saveAfterCallWebhook($locationId, ['webhook_url' => $url, 'enabled' => $enabled]));
     }
 
-    /** Send the test payload to the saved URL. */
+    /**
+     * Send the test payload to the saved URL.
+     *
+     * @deprecated Use `$ic->webhooks->testWebhook($webhookId)`. Removed in the next major version.
+     */
     public function testAfterCallWebhook(string $locationId): WebhookTestResult
     {
         $d = Client::unwrap($this->c->webhooks->testAfterCallWebhook($locationId)) ?? [];

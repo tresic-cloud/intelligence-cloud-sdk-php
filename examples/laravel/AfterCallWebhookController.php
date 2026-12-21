@@ -4,7 +4,10 @@
 // Route (routes/api.php):
 //   Route::post('/ic/after-call/{token}', AfterCallWebhookController::class);
 // Exclude the route from CSRF protection if you register it in routes/web.php.
-// config/services.php: 'intelligence_cloud' => ['webhook_token' => env('IC_WEBHOOK_TOKEN')],
+// config/services.php: 'intelligence_cloud' => ['webhook_token' => env('IC_WEBHOOK_TOKEN'),
+//                                                'webhook_secret' => env('IC_WEBHOOK_SECRET')],
+// Set IC_WEBHOOK_SECRET (the webhook's whsec_ signing secret) once your test send arrives signed; from then
+// on every request is checked with Webhooks::verify.
 // Answer within 2 seconds; keep the token out of access logs.
 //
 // In order: parse -> if seen, answer 2xx -> upsert by the call id -> remember -> answer 2xx. A storage
@@ -20,6 +23,7 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
 use IntelligenceCloud\Exception\PayloadTooLargeError;
 use IntelligenceCloud\Exception\WebhookPayloadError;
+use IntelligenceCloud\Exception\WebhookSignatureError;
 use IntelligenceCloud\Webhook\AfterCallEvent;
 use IntelligenceCloud\Webhook\DedupStore;
 use IntelligenceCloud\Webhook\Deduplicator;
@@ -53,8 +57,16 @@ class AfterCallWebhookController
             return response('', 404);
         }
 
+        $secret = (string) config('services.intelligence_cloud.webhook_secret');
         try {
+            if ($secret !== '') {
+                // The raw body, before any JSON decoding; headers->all() is name => list of values.
+                Webhooks::verify($request->getContent(), $request->headers->all(), $secret);
+            }
             $event = Webhooks::parseAfterCallEvent($request->getContent());
+        } catch (WebhookSignatureError $e) {
+            logger()->warning('After Call webhook refused', ['reason' => $e->reason]);
+            return response('', 401);
         } catch (PayloadTooLargeError) {
             return response('', 413);
         } catch (WebhookPayloadError) {

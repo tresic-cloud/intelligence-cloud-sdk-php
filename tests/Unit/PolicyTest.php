@@ -75,6 +75,7 @@ final class PolicyTest extends TestCase
         ['AccountError', 'IntelligenceCloudError'],
         ['WebhookPayloadError', 'IntelligenceCloudError'],
         ['PayloadTooLargeError', 'WebhookPayloadError'],
+        ['WebhookSignatureError', 'IntelligenceCloudError'],
     ];
 
     /** @return array<string,array{0:string,1:string}> */
@@ -140,8 +141,20 @@ final class PolicyTest extends TestCase
         $params = (new \ReflectionMethod(Client::class, '__construct'))->getParameters();
         self::assertSame(['email', 'password'], [$params[0]->getName(), $params[1]->getName()]);
         $c = new Client('someone@example.com', 'pw');
-        self::assertSame('0.4.1', Client::VERSION);
+        self::assertSame('0.5.0', Client::VERSION);
         self::assertNotNull($c);
+    }
+
+    public function testTheReadmeAndChangelogNameTheClientVersion(): void
+    {
+        $readme = (string) file_get_contents(__DIR__ . '/../../README.md');
+        self::assertMatchesRegularExpression('/^Version (\d+\.\d+\.\d+)\./m', $readme);
+        preg_match('/^Version (\d+\.\d+\.\d+)\./m', $readme, $m);
+        self::assertSame(Client::VERSION, $m[1], 'the README states the version the client sends');
+        self::assertStringContainsString('composer require intelligence-cloud/sdk:' . Client::VERSION, $readme);
+        $changelog = (string) file_get_contents(__DIR__ . '/../../CHANGELOG.md');
+        self::assertMatchesRegularExpression('/^## ' . preg_quote(Client::VERSION, '/') . '\b/m', $changelog);
+        self::assertDoesNotMatchRegularExpression('/^Version (?!' . preg_quote(Client::VERSION, '/') . ')\d/m', $readme);
     }
 
     // ------------------------------------------------------------------ A1: checks before any request

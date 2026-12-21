@@ -1,9 +1,47 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (unreleased)
 
 ### What changed for callers
 
+Nothing breaks. Signed webhooks and the new webhook routes of the platform (IDB-2901), and a frontline user's own API key reads their conversation data (IDB-3187). The routes are rolling
+out: until they are available on your platform they answer 404 (`NotFoundError`).
+
+- **`Webhooks::verify($body, $headers, $secret, tolerance: 300, now: null)`** checks a request's
+  [Standard Webhooks](https://www.standardwebhooks.com/) signature and returns its `webhook-id`, with no network
+  call. Give it the raw body (before any JSON decoding), the headers in any usual shape (`getallheaders()`,
+  `$_SERVER`, PSR-7 `getHeaders()`, Laravel `headers->all()`; names matched without regard to case) and the
+  webhook's `whsec_` secret, or a list of secrets while you switch to a new one. Any `v1` signature matching any
+  secret is accepted, compared with `hash_equals`; the timestamp must be within `tolerance` seconds (default
+  300) either way. Tested against the Standard Webhooks specification's vector and every case of the platform's
+  own signing library.
+- **New error `WebhookSignatureError`** (an `IntelligenceCloudError`; answer 401) with `$reason`:
+  `missing_headers`, `invalid_timestamp` (not digits only: a leading `+` or `-` is refused, as the platform does), `timestamp_too_old`, `timestamp_too_new` or `no_matching_signature`.
+  A secret that is not `whsec_` + standard base64, no secret, or a tolerance under 1 second throws
+  `InvalidRequestError`. No message or trace contains the secret, a signature or the body (`#[\SensitiveParameter]`).
+- **Webhook methods on `$ic->webhooks`:** `listLocationWebhooks`, `createLocationWebhook` (its reply carries
+  `signing_secret` once), `getWebhook`, `updateWebhook`, `deleteWebhook`; signing secrets
+  `listWebhookSigningSecrets`, `createWebhookSigningSecret` (the previous secret keeps signing for 24 hours),
+  `getWebhookSigningSecret`; `testWebhook`; the delivery log `listWebhookDeliveries` (a `Page`; filters `status`,
+  `limit`, `cursor`) and `iterWebhookDeliveries`, `getWebhookDelivery` (with its attempts) and
+  `resendWebhookDelivery`. Webhook addresses are kept out of exception traces; a test send's error text is
+  reduced to its status, as for the other test endpoints. Webhook create, test sends and resends are never
+  retried after a 5xx or an unknown outcome. `createWebhookSigningSecret($webhookId, $idempotencyKey = null)`
+  sends an `Idempotency-Key` (a key you pass must be non-blank, with no control characters: `InvalidRequestError`
+  otherwise, nothing sent) and is retried: when the API answers `409 SECRET_ALREADY_CREATED` (an earlier try
+  made the secret) with this webhook's `.../signing-secrets/{UUID}` as its `Location`, it reads and returns that
+  secret; any other address is thrown as the `ConflictError`. `ConflictError::$location` carries the reply's
+  `Location` header.
+- **Deprecated:** `$ic->webhooks->getAfterCallWebhook`, `saveAfterCallWebhook`, `testAfterCallWebhook` and
+  `$ic->intelligence->getAfterCallWebhook`, `setAfterCallWebhook`, `testAfterCallWebhook`. They work as before;
+  the platform removes their routes (`/locations/{id}/after-call/automation`) no sooner than 5 April 2027 and
+  the SDK removes the methods in its next major version. The first call in a process raises one silenced
+  `E_USER_DEPRECATED` notice (`WebhooksApi::AFTER_CALL_DEPRECATION`), as password sign-in does.
+  `offboardCustomer` still pauses After Call webhooks through the old route, without the notice.
+- Receivers: the README ("Verify"), `examples/webhook_receiver.php` and the Laravel controller verify each
+  request once `IC_WEBHOOK_SECRET` is set (set it when your test send arrives signed). New
+  `examples/signed_webhooks.php`.
+- `FakeApi` does not serve the new routes yet: they answer 501 `NOT_IMPLEMENTED` there (an `ApiError`).
 - **Frontline users' own API keys.** A frontline user creates their own key on the web app's API Keys page. The key acts exactly as that user does, conversation data included, so `$ic->conversations` and `$ic->intelligence` work with `new Client(apiKey: ...)` and need no password. Admin and reseller keys still get no conversation data (`FrontlineRequiredError`, `WrongLoginError`). No SDK code change was needed: both layers decide by the role `GET /me` returns.
 - **Testing:** `FakeApi::client(role: 'user', apiKey: ...)` acts as a frontline user's own key (with `asUser:`, as that seeded person); `client(apiKey: ...)` without `role: 'user'` still acts as the reseller admin. `asUser:` on a key client needs `role: 'user'`, whatever the fake's default role; without it the client throws `InvalidRequestError`. A key belongs to one login in a fake: a key used for someone else throws `InvalidRequestError` ("This API key already belongs to another login in this fake; use FakeApi::newApiKey() for a second one."). As on the platform, deactivating a person revokes their keys for good (reactivating does not bring them back), and deactivating a company revokes every key of its people: the next request gets 401 `API_KEY_INVALID`. New `FakeApi::newApiKey()` makes a fresh valid key, so each person in a test can have their own.
 - **Messages, the same in the three SDKs:** `FrontlineRequiredError`: "This login has role "X". Conversation data (calls, alerts, tasks, insights) needs a frontline_user login, such as a frontline user's own API key; admin logins get empty lists." `WrongLoginError` for the conversation helpers: "This login has role "X". Conversation helpers need a user login: a frontline user's own API key (the person whose calls, tasks and alerts you want), or their sign-in." `WrongLoginError` for the account helpers: "This login has role "X". Account helpers need an administrator login: create the client with an administrator's API key." (it used to say email and password). The README, docblocks and the conversation examples (`my_day.php`, `search_calls.php`, `nightly_catch_up.php`, `first_alert_webhook_receiver.php`) use the user's own key from `IC_USER_API_KEY`; the examples fall back to `IC_USER_EMAIL` and `IC_USER_PASSWORD` (deprecated) when it is not set, and with neither they stop with "Set IC_USER_API_KEY (a frontline user's own API key)".

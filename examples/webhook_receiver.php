@@ -20,8 +20,10 @@
  *   the same timestamp, the later arrival wins.
  * - The call is stored before the delivery is acknowledged. Your worker reads the open entries and
  *   confirms each call with getCall() before writing anywhere (the event is only a notification).
- * - Deliveries are not signed. Keep the token out of logs: redact this path in your web server,
- *   proxy and APM.
+ * - Signatures: once your test send (testWebhook) arrives with webhook-id, webhook-timestamp and
+ *   webhook-signature headers, set IC_WEBHOOK_SECRET to the webhook's whsec_ secret. From then on every
+ *   request is checked with Webhooks::verify and refused with 401 when it fails. Keep the path token too,
+ *   and keep it out of logs: redact this path in your web server, proxy and APM.
  */
 
 declare(strict_types=1);
@@ -30,6 +32,7 @@ require __DIR__ . '/../vendor/autoload.php';
 
 use IntelligenceCloud\Exception\PayloadTooLargeError;
 use IntelligenceCloud\Exception\WebhookPayloadError;
+use IntelligenceCloud\Exception\WebhookSignatureError;
 use IntelligenceCloud\Webhook\AfterCallEvent;
 use IntelligenceCloud\Webhook\Deduplicator;
 use IntelligenceCloud\Webhook\PdoDedupStore;
@@ -49,8 +52,16 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !hash_equals('/ic/after-call/' . $t
 }
 
 $body = (string) file_get_contents('php://input', false, null, 0, Webhooks::MAX_EVENT_BYTES + 1);
+$secret = (string) getenv('IC_WEBHOOK_SECRET');
 try {
+    if ($secret !== '') {
+        Webhooks::verify($body, getallheaders(), $secret); // the raw body, before any JSON decoding
+    }
     $event = Webhooks::parseAfterCallEvent($body);
+} catch (WebhookSignatureError $e) {
+    error_log('After Call webhook refused: ' . $e->reason); // never the body or the secret
+    http_response_code(401);
+    exit;
 } catch (PayloadTooLargeError) {
     http_response_code(413);
     exit;
