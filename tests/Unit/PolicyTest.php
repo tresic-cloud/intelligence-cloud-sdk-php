@@ -145,6 +145,18 @@ final class PolicyTest extends TestCase
         self::assertNotNull($c);
     }
 
+    public function testTheReadmeAndChangelogNameTheClientVersion(): void
+    {
+        $readme = (string) file_get_contents(__DIR__ . '/../../README.md');
+        self::assertMatchesRegularExpression('/^Version (\d+\.\d+\.\d+)\./m', $readme);
+        preg_match('/^Version (\d+\.\d+\.\d+)\./m', $readme, $m);
+        self::assertSame(Client::VERSION, $m[1], 'the README states the version the client sends');
+        self::assertStringContainsString('composer require intelligence-cloud/sdk:' . Client::VERSION, $readme);
+        $changelog = (string) file_get_contents(__DIR__ . '/../../CHANGELOG.md');
+        self::assertMatchesRegularExpression('/^## ' . preg_quote(Client::VERSION, '/') . '\b/m', $changelog);
+        self::assertDoesNotMatchRegularExpression('/^Version (?!' . preg_quote(Client::VERSION, '/') . ')\d/m', $readme);
+    }
+
     // ------------------------------------------------------------------ A1: checks before any request
 
     /** A client whose every request fails, and the number of requests it was asked to send. */

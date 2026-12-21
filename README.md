@@ -9,7 +9,7 @@ PHP client for the Intelligence Cloud partner API (`https://app.intelligence.clo
   person their own calls, tasks and alerts; `$ic->intelligence` reads calls, transcripts,
   recordings, alerts, tasks and insights; and the After Call and First Alert webhooks.
 
-Version 0.4.0. PHP 8.2 or later, Composer, Guzzle 7. Changes: `CHANGELOG.md`.
+Version 0.5.0. PHP 8.2 or later, Composer, Guzzle 7. Changes: `CHANGELOG.md`.
 
 SDK documentation: overview https://docs.intelligence.cloud/sdk/, quick start https://docs.intelligence.cloud/sdk/quick-start, every helper https://docs.intelligence.cloud/sdk/reference, events https://docs.intelligence.cloud/sdk/events, client options and errors https://docs.intelligence.cloud/sdk/configuration, downloads and versions https://docs.intelligence.cloud/sdk/downloads, testing https://docs.intelligence.cloud/sdk/testing. The API itself: the guide https://docs.intelligence.cloud/api and the API reference https://docs.intelligence.cloud/reference, built from https://docs.intelligence.cloud/openapi.yaml.
 
