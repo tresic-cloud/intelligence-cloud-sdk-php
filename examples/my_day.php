@@ -1,8 +1,10 @@
 <?php
 /**
- * A person's day: today's calls, open tasks and alerts. The person's own login.
+ * A person's day: today's calls, open tasks and alerts. Uses the person's own API key, which they
+ * create on the API Keys page of the web app.
  *
- *   IC_USER_EMAIL=… IC_USER_PASSWORD=… php examples/my_day.php
+ *   IC_USER_API_KEY=… php examples/my_day.php
+ *   (or, deprecated, IC_USER_EMAIL=… IC_USER_PASSWORD=…)
  *
  * Caller numbers are shown as their last four digits. The debug and string forms of a brief show
  * only its id and time, so this script prints the fields it means to show and logs nothing.
@@ -15,7 +17,17 @@ require __DIR__ . '/../vendor/autoload.php';
 use IntelligenceCloud\Client;
 use IntelligenceCloud\Exception\WrongLoginError;
 
-$ic = new Client(email: getenv('IC_USER_EMAIL'), password: getenv('IC_USER_PASSWORD'));
+// The frontline user's own API key; email and password are the deprecated fallback (retired 31 March 2027).
+$key = (string) getenv('IC_USER_API_KEY');
+$email = (string) getenv('IC_USER_EMAIL');
+$password = (string) getenv('IC_USER_PASSWORD');
+if ($key === '' && ($email === '' || $password === '')) {
+    fwrite(STDERR, "Set IC_USER_API_KEY (a frontline user's own API key)\n");
+    exit(1);
+}
+$ic = $key !== ''
+    ? new Client(apiKey: $key)
+    : new Client(email: $email, password: $password);
 $conv = $ic->conversations;
 try {
     $me = $conv->me();

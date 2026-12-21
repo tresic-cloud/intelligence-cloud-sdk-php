@@ -1,8 +1,9 @@
 <?php
 /**
- * Read conversation data with frontline credentials.
+ * Read conversation data with a frontline user's own API key.
  *
- *   IC_USER_EMAIL=… IC_USER_PASSWORD=… php examples/search_calls.php +15555550142
+ *   IC_USER_API_KEY=… php examples/search_calls.php +15555550142
+ *   (or, deprecated, IC_USER_EMAIL=… IC_USER_PASSWORD=…)
  */
 
 declare(strict_types=1);
@@ -11,9 +12,19 @@ require __DIR__ . '/../vendor/autoload.php';
 
 use IntelligenceCloud\Client;
 
-$ic = new Client(email: getenv('IC_USER_EMAIL'), password: getenv('IC_USER_PASSWORD'), userAgent: 'riverbend-bi-sync/1.0');
+// The frontline user's own API key; email and password are the deprecated fallback (retired 31 March 2027).
+$key = (string) getenv('IC_USER_API_KEY');
+$email = (string) getenv('IC_USER_EMAIL');
+$password = (string) getenv('IC_USER_PASSWORD');
+if ($key === '' && ($email === '' || $password === '')) {
+    fwrite(STDERR, "Set IC_USER_API_KEY (a frontline user's own API key)\n");
+    exit(1);
+}
+$ic = $key !== ''
+    ? new Client(apiKey: $key, userAgent: 'riverbend-bi-sync/1.0')
+    : new Client(email: $email, password: $password, userAgent: 'riverbend-bi-sync/1.0');
 $intel = $ic->intelligence;
-$intel->requireFrontline(); // admin logins get empty lists: fail fast
+$intel->requireFrontline(); // admin logins and admin keys get empty lists: fail fast
 
 $page = $intel->searchCalls(phone: $argv[1] ?? '+15555550142', dateFrom: new DateTimeImmutable('-30 days'), limit: 10);
 // Print counts and ids only: stdout ends up in cron mail and log collectors.

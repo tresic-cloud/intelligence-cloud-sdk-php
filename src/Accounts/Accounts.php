@@ -2157,8 +2157,8 @@ final class Accounts
      * Access, alert email off, every team's lines. Later Base Users' lines are added to it. The
      * company needs sign-in codes off for it to sign in: with an API key, ask for that at
      * support@tresic.cloud (`CustomerSpec::$mfaOff` works only with password sign-in). Integration
-     * users sign in with a password, which is deprecated and will be retired on 31 March 2027; API keys
-     * for conversation data are coming.
+     * users sign in with a password, which is deprecated and will be retired on 31 March 2027; conversation
+     * data is available with the user's own key, which the user creates on the API Keys page of the web app.
      */
     public function addIntegrationUser(Customer|string $customer, PersonSpec $person, bool $invite = true): Member
     {

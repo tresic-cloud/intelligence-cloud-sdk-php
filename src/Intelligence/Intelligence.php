@@ -15,10 +15,10 @@ use IntelligenceCloud\Internal\SpecTables;
 use IntelligenceCloud\Page;
 
 /**
- * Conversation intelligence: read calls, alerts, tasks and insights with a **frontline** login,
- * and configure the webhooks with an admin login.
+ * Conversation intelligence: read calls, alerts, tasks and insights with a **frontline** login (the
+ * frontline user's own API key), and configure the webhooks with an admin login.
  *
- * Admin logins get empty lists from the conversation-data endpoints. The read methods check the
+ * Admin logins and admin keys get empty lists from the conversation-data endpoints. The read methods check the
  * role once and throw FrontlineRequiredError instead of returning empty data.
  * Reads return the record (the response's `data`); lists return a Page.
  */

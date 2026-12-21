@@ -7,7 +7,7 @@ namespace IntelligenceCloud\Exception;
 /**
  * The helper needs the other kind of login. Account helpers (`$ic->accounts`) need an
  * administrator login; conversation helpers (`$ic->conversations`) need the person's own user
- * login.
+ * login: their own API key, or their deprecated email and password.
  */
 class WrongLoginError extends IntelligenceCloudError
 {
@@ -15,7 +15,7 @@ class WrongLoginError extends IntelligenceCloudError
     {
         $role = $role ?? 'unknown';
         parent::__construct($needed === 'admin'
-            ? sprintf('This login has role "%s". Account helpers need an administrator login: create the client with an administrator\'s email and password.', $role)
-            : sprintf('This login has role "%s". Conversation helpers need a user login: sign in as the person whose calls, tasks and alerts you want.', $role));
+            ? sprintf('This login has role "%s". Account helpers need an administrator login: create the client with an administrator\'s API key.', $role)
+            : sprintf('This login has role "%s". Conversation helpers need a user login: a frontline user\'s own API key (the person whose calls, tasks and alerts you want), or their sign-in.', $role));
     }
 }
