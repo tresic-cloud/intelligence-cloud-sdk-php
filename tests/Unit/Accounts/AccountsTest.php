@@ -462,7 +462,7 @@ final class AccountsTest extends AccountsTestCase
         }
         self::assertFalse($create['send_invitation']);
         self::assertSame([$team->locationId], $create['location_ids']);
-        self::assertSame(['after-call-copilot'], $this->api->products($bu->userId, $team->locationId));
+        self::assertSame(['after-call-copilot', 'first-alert-copilot'], $this->api->products($bu->userId, $team->locationId));
         self::assertSame([['connector_id' => $team->connectorId, 'monitored_numbers' => ['2101']]], $this->api->mappings[$bu->userId]);
         self::assertSame(['2101'], $this->api->faNumbers($team->locationId));
         self::assertSame(['2101'], $this->api->ihNumbers($team->locationId));
@@ -731,7 +731,7 @@ final class AccountsTest extends AccountsTestCase
         self::assertSame('base_user', $down->license);
         self::assertSame(['2103'], $down->lines);
         self::assertSame([['connector_id' => $main->connectorId, 'monitored_numbers' => ['2103']]], $this->api->mappings[$ben->userId]);
-        self::assertSame(['after-call-copilot'], $this->api->products($ben->userId, $main->locationId));
+        self::assertSame(['after-call-copilot', 'first-alert-copilot'], $this->api->products($ben->userId, $main->locationId));
         self::assertNotContains($mgmt->locationId, $this->api->users[$ben->userId]['_locations']);
         foreach ($this->api->groups as $g) {
             self::assertNotContains($ben->userId, $g['members']);

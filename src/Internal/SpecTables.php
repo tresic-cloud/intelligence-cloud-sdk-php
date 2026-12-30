@@ -97,6 +97,48 @@ final class SpecTables
                 ],
             ],
         ],
+        'getReseller' => [
+            'tag' => 'Resellers',
+            'summary' => 'Read your reseller account',
+            'pathParams' => ['resellerId'],
+            'method' => 'GET',
+            'path' => '/resellers/{resellerId}',
+            'query' => [],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'type' => 1,
+                            'attributes' => [
+                                'o' => [
+                                    'id' => 1,
+                                    'reseller_name' => 1,
+                                    'primary_contact_name' => 1,
+                                    'primary_contact_email' => 1,
+                                    'primary_contact_phone' => 1,
+                                    'company_website' => 1,
+                                    'street' => 1,
+                                    'city' => 1,
+                                    'state' => 1,
+                                    'zipcode' => 1,
+                                    'country' => 1,
+                                    'enabled_products' => [
+                                        'a' => 1,
+                                    ],
+                                    'is_active' => 1,
+                                    'company_count' => 1,
+                                    'user_count' => 1,
+                                    'created_at' => 1,
+                                    'updated_at' => 1,
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
         'getResellerBranding' => [
             'tag' => 'Resellers',
             'summary' => 'Read reseller branding',
@@ -804,9 +846,15 @@ final class SpecTables
                                 'a' => 1,
                             ],
                             'secret_held' => 1,
+                            'conversion_available' => 1,
                             'link_callback_uri' => 1,
                             'instructions' => [
-                                'a' => 1,
+                                'a' => [
+                                    'o' => [
+                                        'code' => 1,
+                                        'text' => 1,
+                                    ],
+                                ],
                             ],
                             'created_at' => 1,
                         ],
@@ -839,9 +887,15 @@ final class SpecTables
                                 'a' => 1,
                             ],
                             'secret_held' => 1,
+                            'conversion_available' => 1,
                             'link_callback_uri' => 1,
                             'instructions' => [
-                                'a' => 1,
+                                'a' => [
+                                    'o' => [
+                                        'code' => 1,
+                                        'text' => 1,
+                                    ],
+                                ],
                             ],
                             'created_at' => 1,
                         ],
@@ -955,6 +1009,52 @@ final class SpecTables
                                 'enabled_at' => 1,
                                 'enabled_by' => 1,
                             ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'enableCompanyUserProduct' => [
+            'tag' => 'Products',
+            'summary' => 'Turn a product on for a user, by company',
+            'pathParams' => ['companyId', 'userId', 'productKey'],
+            'method' => 'POST',
+            'path' => '/companies/{companyId}/users/{userId}/products/{productKey}/enable',
+            'query' => [],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'product_key' => 1,
+                            'name' => 1,
+                            'enabled' => 1,
+                            'enabled_at' => 1,
+                            'enabled_by' => 1,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'disableCompanyUserProduct' => [
+            'tag' => 'Products',
+            'summary' => 'Turn a product off for a user, by company',
+            'pathParams' => ['companyId', 'userId', 'productKey'],
+            'method' => 'POST',
+            'path' => '/companies/{companyId}/users/{userId}/products/{productKey}/disable',
+            'query' => [],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'product_key' => 1,
+                            'name' => 1,
+                            'enabled' => 1,
+                            'enabled_at' => 1,
+                            'enabled_by' => 1,
                         ],
                     ],
                 ],
@@ -2908,7 +3008,7 @@ final class SpecTables
             'method' => 'PATCH',
             'path' => '/companies/{companyId}/users/{userId}',
             'query' => [],
-            'body' => ['department', 'first_name', 'last_name', 'location_ids', 'phone_number', 'role'],
+            'body' => ['department', 'first_name', 'last_name', 'location_ids', 'open_task_handoffs', 'phone_number', 'role'],
             'hasBody' => true,
             'resp' => [
                 'o' => [
@@ -3391,6 +3491,9 @@ final class SpecTables
                                 'a' => 1,
                             ],
                             'mfa_available' => 1,
+                            'alert_assignment_enabled' => 1,
+                            'alert_status_enabled' => 1,
+                            'alert_reopen_enabled' => 1,
                         ],
                     ],
                 ],
@@ -3731,6 +3834,12 @@ final class SpecTables
                 'search' => [
                     'type' => 'string',
                 ],
+                'status' => [
+                    'type' => 'array',
+                ],
+                'assignee' => [
+                    'type' => 'string',
+                ],
                 'location_id' => [
                     'type' => 'array',
                     'maxItems' => 100,
@@ -3781,6 +3890,16 @@ final class SpecTables
                                         'topics' => [
                                             'a' => 1,
                                         ],
+                                        'location_name' => 1,
+                                        'assignee_user' => [
+                                            'o' => [
+                                                'id' => 1,
+                                                'display_name' => 1,
+                                            ],
+                                        ],
+                                        'status' => 1,
+                                        'status_reason' => 1,
+                                        'status_changed_at' => 1,
                                     ],
                                 ],
                             ],
@@ -3863,9 +3982,358 @@ final class SpecTables
                                         'topics' => [
                                             'a' => 1,
                                         ],
+                                        'location_name' => 1,
+                                        'assignee_user' => [
+                                            'o' => [
+                                                'id' => 1,
+                                                'display_name' => 1,
+                                            ],
+                                        ],
+                                        'status' => 1,
+                                        'status_reason' => 1,
+                                        'status_changed_at' => 1,
                                     ],
                                 ],
                             ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'listAlertHolders' => [
+            'tag' => 'Alerts',
+            'summary' => 'List who holds alerts',
+            'pathParams' => [],
+            'method' => 'GET',
+            'path' => '/alerts/assignees',
+            'query' => [
+                'location_id' => [
+                    'type' => 'array',
+                    'maxItems' => 100,
+                    'itemFormat' => 'uuid',
+                ],
+            ],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'a' => [
+                            'o' => [
+                                'id' => 1,
+                                'display_name' => 1,
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'assignAlert' => [
+            'tag' => 'Alerts',
+            'summary' => 'Assign an alert',
+            'pathParams' => ['alertId'],
+            'method' => 'PATCH',
+            'path' => '/alerts/{alertId}',
+            'query' => [],
+            'body' => ['assignee_user_id', 'expected_assignee_user_id'],
+            'hasBody' => true,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'id' => 1,
+                            'call_id' => 1,
+                            'call_date' => 1,
+                            'caller_timezone' => 1,
+                            'caller_name' => 1,
+                            'caller_number' => 1,
+                            'callee_name' => 1,
+                            'callee_number' => 1,
+                            'summary' => 1,
+                            'sentiment' => 1,
+                            'sentiment_score' => 1,
+                            'sentiment_label' => 1,
+                            'keywords' => [
+                                'a' => 1,
+                            ],
+                            'topics' => [
+                                'a' => 1,
+                            ],
+                            'location_name' => 1,
+                            'assignee_user' => [
+                                'o' => [
+                                    'id' => 1,
+                                    'display_name' => 1,
+                                ],
+                            ],
+                            'status' => 1,
+                            'status_reason' => 1,
+                            'status_changed_at' => 1,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'listAlertAssignees' => [
+            'tag' => 'Alerts',
+            'summary' => 'List who an alert can be assigned to',
+            'pathParams' => ['alertId'],
+            'method' => 'GET',
+            'path' => '/alerts/{alertId}/assignees',
+            'query' => [
+                'search' => [
+                    'type' => 'string',
+                ],
+                'cursor' => [
+                    'type' => 'string',
+                ],
+                'limit' => [
+                    'type' => 'integer',
+                    'minimum' => 1,
+                    'maximum' => 100,
+                ],
+            ],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'a' => [
+                            'o' => [
+                                'id' => 1,
+                                'display_name' => 1,
+                                'email' => 1,
+                                'role' => 1,
+                            ],
+                        ],
+                    ],
+                    'meta' => [
+                        'o' => [
+                            'has_more' => 1,
+                            'limit' => 1,
+                            'next_cursor' => 1,
+                            'may_assign' => 1,
+                            'may_change_status' => 1,
+                            'may_reopen' => 1,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'listAlertStatusChanges' => [
+            'tag' => 'Alerts',
+            'summary' => 'List an alert\'s status changes',
+            'pathParams' => ['alertId'],
+            'method' => 'GET',
+            'path' => '/alerts/{alertId}/status-changes',
+            'query' => [
+                'cursor' => [
+                    'type' => 'string',
+                ],
+                'limit' => [
+                    'type' => 'integer',
+                    'minimum' => 1,
+                    'maximum' => 50,
+                ],
+            ],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'a' => [
+                            'o' => [
+                                'id' => 1,
+                                'type' => 1,
+                                'assignee_user' => [
+                                    'o' => [
+                                        'id' => 1,
+                                        'display_name' => 1,
+                                    ],
+                                ],
+                                'previous_assignee_user' => [
+                                    'o' => [
+                                        'id' => 1,
+                                        'display_name' => 1,
+                                    ],
+                                ],
+                                'actor' => [
+                                    'o' => [
+                                        'id' => 1,
+                                        'display_name' => 1,
+                                    ],
+                                ],
+                                'status' => 1,
+                                'previous_status' => 1,
+                                'reason' => 1,
+                                'note' => 1,
+                                'origin' => 1,
+                                'occurred_at' => 1,
+                            ],
+                        ],
+                    ],
+                    'meta' => [
+                        'o' => [
+                            'has_more' => 1,
+                            'limit' => 1,
+                            'next_cursor' => 1,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'changeAlertStatus' => [
+            'tag' => 'Alerts',
+            'summary' => 'Change an alert\'s status',
+            'pathParams' => ['alertId'],
+            'method' => 'POST',
+            'path' => '/alerts/{alertId}/status-changes',
+            'query' => [],
+            'body' => ['assignee_user_id', 'expected_assignee_user_id', 'expected_status', 'note', 'reason', 'status'],
+            'hasBody' => true,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'id' => 1,
+                            'alert' => [
+                                'o' => [
+                                    'id' => 1,
+                                    'call_id' => 1,
+                                    'call_date' => 1,
+                                    'caller_timezone' => 1,
+                                    'caller_name' => 1,
+                                    'caller_number' => 1,
+                                    'callee_name' => 1,
+                                    'callee_number' => 1,
+                                    'summary' => 1,
+                                    'sentiment' => 1,
+                                    'sentiment_score' => 1,
+                                    'sentiment_label' => 1,
+                                    'keywords' => [
+                                        'a' => 1,
+                                    ],
+                                    'topics' => [
+                                        'a' => 1,
+                                    ],
+                                    'location_name' => 1,
+                                    'assignee_user' => [
+                                        'o' => [
+                                            'id' => 1,
+                                            'display_name' => 1,
+                                        ],
+                                    ],
+                                    'status' => 1,
+                                    'status_reason' => 1,
+                                    'status_changed_at' => 1,
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'getAlertStatusChange' => [
+            'tag' => 'Alerts',
+            'summary' => 'Read a status change',
+            'pathParams' => ['alertId', 'changeId'],
+            'method' => 'GET',
+            'path' => '/alerts/{alertId}/status-changes/{changeId}',
+            'query' => [],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'o' => [
+                            'id' => 1,
+                            'type' => 1,
+                            'assignee_user' => [
+                                'o' => [
+                                    'id' => 1,
+                                    'display_name' => 1,
+                                ],
+                            ],
+                            'previous_assignee_user' => [
+                                'o' => [
+                                    'id' => 1,
+                                    'display_name' => 1,
+                                ],
+                            ],
+                            'actor' => [
+                                'o' => [
+                                    'id' => 1,
+                                    'display_name' => 1,
+                                ],
+                            ],
+                            'status' => 1,
+                            'previous_status' => 1,
+                            'reason' => 1,
+                            'note' => 1,
+                            'origin' => 1,
+                            'occurred_at' => 1,
+                        ],
+                    ],
+                ],
+            ],
+        ],
+        'listAlertActivity' => [
+            'tag' => 'Alerts',
+            'summary' => 'Read an alert\'s activity',
+            'pathParams' => ['alertId'],
+            'method' => 'GET',
+            'path' => '/alerts/{alertId}/activity',
+            'query' => [
+                'cursor' => [
+                    'type' => 'string',
+                ],
+                'limit' => [
+                    'type' => 'integer',
+                    'minimum' => 1,
+                    'maximum' => 50,
+                ],
+            ],
+            'body' => null,
+            'hasBody' => false,
+            'resp' => [
+                'o' => [
+                    'data' => [
+                        'a' => [
+                            'o' => [
+                                'id' => 1,
+                                'type' => 1,
+                                'assignee_user' => [
+                                    'o' => [
+                                        'id' => 1,
+                                        'display_name' => 1,
+                                    ],
+                                ],
+                                'previous_assignee_user' => [
+                                    'o' => [
+                                        'id' => 1,
+                                        'display_name' => 1,
+                                    ],
+                                ],
+                                'actor' => [
+                                    'o' => [
+                                        'id' => 1,
+                                        'display_name' => 1,
+                                    ],
+                                ],
+                                'status' => 1,
+                                'previous_status' => 1,
+                                'reason' => 1,
+                                'note' => 1,
+                                'origin' => 1,
+                                'occurred_at' => 1,
+                            ],
+                        ],
+                    ],
+                    'meta' => [
+                        'o' => [
+                            'has_more' => 1,
+                            'limit' => 1,
+                            'next_cursor' => 1,
                         ],
                     ],
                 ],
@@ -4240,7 +4708,7 @@ final class SpecTables
             'method' => 'POST',
             'path' => '/locations/{locationId}/webhooks',
             'query' => [],
-            'body' => ['url', 'events', 'enabled', 'receiver_drops_duplicates'],
+            'body' => ['enabled', 'events', 'receiver_drops_duplicates', 'url'],
             'hasBody' => true,
             'resp' => [
                 'o' => [
@@ -4312,7 +4780,7 @@ final class SpecTables
             'method' => 'PATCH',
             'path' => '/webhooks/{webhookId}',
             'query' => [],
-            'body' => ['url', 'events', 'enabled', 'receiver_drops_duplicates'],
+            'body' => ['enabled', 'events', 'receiver_drops_duplicates', 'url'],
             'hasBody' => true,
             'resp' => [
                 'o' => [

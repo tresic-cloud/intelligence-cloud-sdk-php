@@ -1,6 +1,6 @@
 <?php
 /**
- * A plain PHP endpoint for the First Alert webhook.
+ * A plain PHP endpoint for the First Alert webhook. It receives test requests only: the alerts that fire are not sent to it.
  *
  * Serve it over HTTPS on a long, unguessable path, https://hooks.example.com/ic/alerts/<token>, and set
  * it with $admin->intelligence->setFirstAlertWebhook($locationId, $url). The token comes from the

@@ -1,10 +1,24 @@
 # Changelog
 
+## 0.5.1 (unreleased)
+
+### What changed for callers
+
+Every published operation has a method again, Base Users get the alerts assigned to them, and the First Alert webhook is described correctly.
+
+- **Base Users have First Alert.** `$ic->accounts->addBaseUser`, `$ic->accounts->moveUser` and `$ic->accounts->changeLicense` to `"base_user"` turn on First Alert beside After Call, so the person sees the alerts assigned to them. They join no alert group, so they see no others. `$ic->accounts->addBaseUser` makes one more request. Base Users set up earlier are left as they are.
+- **Fixed: a Base User with First Alert on read back as `other`.** Someone with After Call and First Alert on, in no alert group, is now a `base_user` in `$ic->accounts->listMembers` and `$ic->accounts->licenseReport`, and `$ic->accounts->removeUser` and `$ic->accounts->syncLines` treat their line as a Base User's. After Call alone still counts. With First Alert on and in an alert group, without a manager's setup, they are still `other`.
+- **Ten new methods, one for each operation 0.5.0 did not cover:** `$ic->alerts->listAlertHolders`, `assignAlert`, `listAlertAssignees`, `changeAlertStatus`, `listAlertStatusChanges`, `getAlertStatusChange`, `listAlertActivity` (alert assignment, status and activity, with a frontline user's own key), `$ic->resellers->getReseller`, `$ic->products->enableCompanyUserProduct` and `disableCompanyUserProduct`. The alert list takes `status` and `assignee` filters, and `$ic->users->updateCompanyUser` accepts `open_task_handoffs`.
+- **Moving someone with open tasks:** the platform refuses to remove a location where the person holds open tasks. `$ic->accounts->moveUser` and `$ic->accounts->changeLicense` then stop with `AccountError` whose cause is `ConflictError` (`OPEN_TASKS_AT_REMOVED_LOCATIONS`); their documentation says how to finish with `open_task_handoffs`.
+- **Corrected: the First Alert webhook receives test requests only.** The README, examples and comments said it delivers alerts as they fire. It does not; do not build paging or escalation on it. People learn of an alert in the app and by email.
+- **Documentation:** signed webhooks are described as standard for every After Call request, and an administrator creates their API key on the web app's API Keys page.
+- **Testing module:** `seedCalls` gives calls to Base Users with First Alert on. The fake does not serve the alert status and assignment routes (501 `NOT_IMPLEMENTED`).
+
 ## 0.5.0 (2026-12-21)
 
 ### What changed for callers
 
-Nothing breaks. Signed webhooks and the new webhook routes of the platform (IDB-2901), and a frontline user's own API key reads their conversation data (IDB-3187). The routes are rolling
+Nothing breaks. Signed webhooks and the new webhook routes of the platform, and a frontline user's own API key reads their conversation data. The routes are rolling
 out: until they are available on your platform they answer 404 (`NotFoundError`).
 
 - **`Webhooks::verify($body, $headers, $secret, tolerance: 300, now: null)`** checks a request's

@@ -505,7 +505,7 @@ final class Conversations
 
     /**
      * Alerts on this person's teams, newest first. Default: today; at most 31 days and 200 alerts.
-     * `$status` is refused: the API has no alert status filter yet.
+     * `$status` is refused: filter by status or assignee with `$ic->alerts->listAlerts`.
      *
      * @return list<AlertBrief>
      */
@@ -517,7 +517,7 @@ final class Conversations
         int $limit = 50,
     ): array {
         if ($status !== null) {
-            throw new InvalidRequestError('status: the API has no alert status filter yet');
+            throw new InvalidRequestError("status: not a filter of this helper; use \$ic->alerts->listAlerts(['status' => ...])");
         }
         $limit = self::limit($limit, self::MAX_LIMIT);
         [$start, $end] = $this->window(null, $since, $until);

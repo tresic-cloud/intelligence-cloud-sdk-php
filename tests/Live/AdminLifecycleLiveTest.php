@@ -198,7 +198,7 @@ final class AdminLifecycleLiveTest extends LiveTestCase
         }
         $team = $c->teams[0];
         $products = Client::unwrap($ic->users->getLocationUser($team->locationId, self::$users[0]))['enabled_products'];
-        self::assertSame(['after-call-copilot'], $products);
+        self::assertSame(['after-call-copilot', 'first-alert-copilot'], $products);
         $fa = Client::unwrap($ic->firstAlert->getFirstAlertConfig($team->locationId));
         $numbers = [];
         foreach ($fa['connector_mappings'] ?? [] as $m) {

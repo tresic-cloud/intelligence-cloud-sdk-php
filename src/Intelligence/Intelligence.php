@@ -390,6 +390,7 @@ final class Intelligence
 
     /**
      * Set (or clear with null) the First Alert location webhook. Monitored numbers are kept.
+     * It receives test requests only: the alerts that fire are not sent to it.
      *
      * @return array<string,mixed>|null
      */

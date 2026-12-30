@@ -15,7 +15,7 @@ use IntelligenceCloud\Testing\FakeApi;
 use PHPUnit\Framework\TestCase;
 
 /**
- * IDB-3187: a frontline user's own API key. `FakeApi::client(role: 'user', apiKey: ...)` acts as that
+ * A frontline user's own API key. `FakeApi::client(role: 'user', apiKey: ...)` acts as that
  * frontline user, conversation data included, as the platform does; a key without `role: 'user'` still
  * acts as the reseller admin.
  */
@@ -232,7 +232,7 @@ final class FakeApiFrontlineKeyTest extends TestCase
         self::assertSame('dana.cho@example.com', $other->conversations->me()->email); // others' keys still work
     }
 
-    /** IC spec IDB-3397 User Story 5, scenario 3: reactivating the person does not bring the key back. */
+    /** Reactivating the person does not bring the key back. */
     public function testDeactivationRevokesThePersonsKeyForGood(): void
     {
         $api = new FakeApi();
@@ -248,7 +248,7 @@ final class FakeApiFrontlineKeyTest extends TestCase
         self::assertSame($person->email, $fresh->conversations->me()->email);
     }
 
-    /** IC spec IDB-3397 User Story 5, scenario 4: deactivating the company revokes its people's keys for good. */
+    /** Deactivating the company revokes its people's keys for good. */
     public function testCompanyDeactivationRevokesEveryKeyOfItsPeopleForGood(): void
     {
         $api = new FakeApi();

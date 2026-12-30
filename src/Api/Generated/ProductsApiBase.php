@@ -32,6 +32,18 @@ class ProductsApiBase
         return $this->c->call('listUserProducts', ['companyId' => $companyId, 'userId' => $userId], [], null);
     }
 
+    /** Turn a product on for a user, by company. `POST /companies/{companyId}/users/{userId}/products/{productKey}/enable` @return array<string,mixed>|null */
+    public function enableCompanyUserProduct(string $companyId, string $userId, string $productKey): ?array
+    {
+        return $this->c->call('enableCompanyUserProduct', ['companyId' => $companyId, 'userId' => $userId, 'productKey' => $productKey], [], null);
+    }
+
+    /** Turn a product off for a user, by company. `POST /companies/{companyId}/users/{userId}/products/{productKey}/disable` @return array<string,mixed>|null */
+    public function disableCompanyUserProduct(string $companyId, string $userId, string $productKey): ?array
+    {
+        return $this->c->call('disableCompanyUserProduct', ['companyId' => $companyId, 'userId' => $userId, 'productKey' => $productKey], [], null);
+    }
+
     /** Turn a product on for a user. `POST /locations/{locationId}/users/{userId}/products/{productKey}/enable` @return array<string,mixed>|null */
     public function enableUserProduct(string $locationId, string $userId, string $productKey): ?array
     {
