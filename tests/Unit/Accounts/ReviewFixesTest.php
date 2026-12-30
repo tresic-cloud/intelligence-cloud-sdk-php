@@ -190,7 +190,7 @@ final class ReviewFixesTest extends AccountsTestCase
                 self::assertSame(['201', '900'], self::sorted($r->lines));
                 self::assertSame([['connector_id' => $t->connectorId, 'monitored_numbers' => ['900']]], $this->api->mappings[$m->userId]);
                 self::assertSame(['201', '900'], self::sorted($this->api->faNumbers($t->locationId)));
-                self::assertSame(['after-call-copilot'], $this->api->products($m->userId, $t->locationId));
+                self::assertSame(['after-call-copilot', 'first-alert-copilot'], $this->api->products($m->userId, $t->locationId));
                 self::assertSame([$t->locationId], $this->api->users[$m->userId]['_locations']);
                 foreach ($this->api->groups as $g) {
                     self::assertNotContains($m->userId, $g['members']);
@@ -401,7 +401,7 @@ final class ReviewFixesTest extends AccountsTestCase
         $acc = $this->client->accounts;
         $u = $acc->addBaseUser($this->cust, self::person(1), $t, '201', invite: false);
         $m = $acc->addBaseManager($this->cust, self::person(9), [$t], line: '900', invite: false);
-        $this->api->addProduct($u->userId, $t->locationId, 'first-alert-copilot'); // switched on in the app
+        $this->api->addMember($t->groups->customerThreats, $u->userId); // put in an alert group in the app
         $licenses = array_map(fn ($x) => $x->license, array_filter($acc->listMembers($this->cust), fn ($x) => $x->userId === $u->userId));
         self::assertSame(['other'], array_values($licenses));
         $plan = $acc->syncLines($this->cust, dryRun: true)->teams[$t->locationId];

@@ -14,6 +14,12 @@ class ResellersApiBase
     {
     }
 
+    /** Read your reseller account. `GET /resellers/{resellerId}` @return array<string,mixed>|null */
+    public function getReseller(string $resellerId): ?array
+    {
+        return $this->c->call('getReseller', ['resellerId' => $resellerId], [], null);
+    }
+
     /** Read reseller branding. `GET /resellers/{resellerId}/branding` @return array<string,mixed>|null */
     public function getResellerBranding(string $resellerId): ?array
     {

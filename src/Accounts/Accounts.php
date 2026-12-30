@@ -55,6 +55,8 @@ final class Accounts
 {
     public const AFTER_CALL = 'after-call-copilot';
     public const FIRST_ALERT = 'first-alert-copilot';
+    /** What a Base User has: After Call, and First Alert for the alerts assigned to them. */
+    public const BASE_USER_PRODUCTS = [self::AFTER_CALL, self::FIRST_ALERT];
     public const INSIGHTS_HUB = 'insights-hub';
     /** Every product a Base Manager (and a new company or team) has on. */
     public const PRODUCT_KEYS = [self::AFTER_CALL, self::FIRST_ALERT, self::INSIGHTS_HUB];
@@ -1530,13 +1532,17 @@ final class Accounts
                 $ownLine = true;
             }
         }
-        $onlyAfterCall = $p->teams !== [];
+        // After Call, and First Alert for the alerts assigned to them: in no alert group, so they see no
+        // others. After Call alone is a Base User too (set up before 0.5.1).
+        $productsOk = $p->teams !== [];
         foreach ($p->teams as $lid) {
-            if ($p->locs[$lid]['products'] !== [self::AFTER_CALL]) {
-                $onlyAfterCall = false;
+            $products = $p->locs[$lid]['products'];
+            sort($products);
+            if ($products !== [self::AFTER_CALL] && ($inAlertGroups || $products !== self::BASE_USER_PRODUCTS)) {
+                $productsOk = false;
             }
         }
-        if ($onlyAfterCall && $ownLine && !$onMgmt) {
+        if ($productsOk && $ownLine && !$onMgmt) {
             $p->license = 'base_user';
             return;
         }
@@ -1581,7 +1587,7 @@ final class Accounts
     /**
      * The team line this person owns: anyone active on the team, not a Base Manager or integration
      * user, with After Call on there and exactly one number on its connector. A Base User normally;
-     * also someone read back as "other" (for example with First Alert switched on in the app),
+     * also someone read back as "other" (for example added to an alert group in the app),
      * whose line is never taken away.
      */
     private static function ownedLine(PersonRecord $p, TeamDraft $team): ?string
@@ -1707,7 +1713,7 @@ final class Accounts
      * Everyone active at the customer's locations, with license, teams and lines.
      *
      * `$license`: "base_user", "base_manager", "integration" or "other". A Base User has After Call
-     * on and their own line mapped; a Base Manager has all three products, is on Management and is
+     * and First Alert on (or After Call alone), is in no alert group and has their own line mapped; a Base Manager has all three products, is on Management and is
      * in the alert groups of at least one team; an integration user is tagged as one; anyone else
      * is "other", listed so it can be corrected.
      *
@@ -2048,7 +2054,8 @@ final class Accounts
     // ================================================================== people: helpers
 
     /**
-     * Add a Base User: created without an invitation, After Call on, their line mapped on the
+     * Add a Base User: created without an invitation, After Call on, First Alert on for the alerts
+     * assigned to them (they join no alert group, so they see no others), their line mapped on the
      * team's connector and added to the team's First Alert and Insights Hub lines and to every Base
      * Manager and integration user of the team, then the invitation (if `$invite`). If the line
      * cannot be mapped, AccountError (cause ExtensionMappingError) is thrown and no invitation is sent.
@@ -2075,7 +2082,7 @@ final class Accounts
             $result->userId = $uid;
             $result->created = $created;
             $run->step = 'products';
-            $this->productsOn($t->locationId, $uid, [self::AFTER_CALL]);
+            $this->productsOn($t->locationId, $uid, self::BASE_USER_PRODUCTS);
             $run->step = 'alert_email';
             $this->emailOff($t->locationId, $uid, $created, $detail['status'] ?? null);
             $run->step = 'line';
@@ -2226,8 +2233,8 @@ final class Accounts
      * Base User to Base Manager (`$to` "base_manager"): their own line moves to Management and they
      * get the products, team lines and groups of `$teams` (default: their teams); teams they were on
      * and that are not in `$teams` are left.
-     * Base Manager to Base User (`$to` "base_user"): groups, team lines, the extra products and
-     * Management are removed; they keep one team (`$teams[0]`, default their first) and their own
+     * Base Manager to Base User (`$to` "base_user"): groups, team lines, Insights Hub and
+     * Management are removed; they keep After Call, and First Alert for the alerts assigned to them; they keep one team (`$teams[0]`, default their first) and their own
      * line (`$line`, default their Management line), which is added to that team's lists.
      *
      * Safe to run again, also after an AccountError: a person part-way through the change is
@@ -2392,8 +2399,8 @@ final class Accounts
             }
         }
         $run->step = 'products';
-        $this->productsOff($keep->locationId, $p->id, [self::FIRST_ALERT, self::INSIGHTS_HUB]);
-        $this->productsOn($keep->locationId, $p->id, [self::AFTER_CALL]);
+        $this->productsOff($keep->locationId, $p->id, [self::INSIGHTS_HUB]);
+        $this->productsOn($keep->locationId, $p->id, self::BASE_USER_PRODUCTS);
         $run->step = 'monitor_all';
         $this->monitorAllOff($keep->locationId);
         $run->step = 'lines'; // one write: only their own line, on the team's connector
@@ -2416,6 +2423,10 @@ final class Accounts
      * Move a Base User (membership and line) to another team, or swap one of a Base Manager's teams
      * for another. Calls captured before the move stay with the old team (`Member::$notes` says
      * so). Safe to run again, also after an AccountError: the move continues.
+     *
+     * If they still hold open tasks at a location they leave, the platform refuses the last step: AccountError
+     * whose cause is ConflictError (OPEN_TASKS_AT_REMOVED_LOCATIONS). Finish with `$ic->users->updateCompanyUser`, sending the
+     * `location_ids` to keep and `open_task_handoffs` for the locations they leave.
      */
     public function moveUser(Customer|string $customer, string $userId, Team|string $fromTeam, Team|string $toTeam): Member
     {
@@ -2476,7 +2487,7 @@ final class Accounts
                 $run->step = 'locations';
                 $this->addLocations($cust, $p->id, [$dst->locationId]);
                 $run->step = 'products';
-                $this->productsOn($dst->locationId, $p->id, [self::AFTER_CALL]);
+                $this->productsOn($dst->locationId, $p->id, self::BASE_USER_PRODUCTS);
                 $run->step = 'alert_email';
                 $status = (Client::unwrap($this->c->users->getCompanyUser($cust->companyId, $p->id)) ?? [])['status'] ?? null;
                 $this->emailOff($dst->locationId, $p->id, false, $status);

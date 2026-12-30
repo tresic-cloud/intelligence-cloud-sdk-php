@@ -651,7 +651,7 @@ final class FakeApi
         $lines = [];
         foreach ($this->users as $u) {
             $at = $u['_products'][$lid] ?? [];
-            if (in_array($lid, $u['_locations'], true) && $at === ['after-call-copilot']) {
+            if (in_array($lid, $u['_locations'], true) && in_array('after-call-copilot', $at, true) && !in_array('insights-hub', $at, true)) {
                 foreach ($this->mappings[$u['id']] ?? [] as $m) {
                     if (($this->connectors[$m['connector_id']]['location_id'] ?? null) === $lid) {
                         foreach ($m['monitored_numbers'] as $num) {

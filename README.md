@@ -9,7 +9,7 @@ PHP client for the Intelligence Cloud partner API (`https://app.intelligence.clo
   person their own calls, tasks and alerts; `$ic->intelligence` reads calls, transcripts,
   recordings, alerts, tasks and insights; and the After Call and First Alert webhooks.
 
-Version 0.5.0. PHP 8.2 or later, Composer, Guzzle 7. Changes: `CHANGELOG.md`.
+Version 0.5.1. PHP 8.2 or later, Composer, Guzzle 7. Changes: `CHANGELOG.md`.
 
 SDK documentation: overview https://docs.intelligence.cloud/sdk/, quick start https://docs.intelligence.cloud/sdk/quick-start, every helper https://docs.intelligence.cloud/sdk/reference, events https://docs.intelligence.cloud/sdk/events, client options and errors https://docs.intelligence.cloud/sdk/configuration, downloads and versions https://docs.intelligence.cloud/sdk/downloads, testing https://docs.intelligence.cloud/sdk/testing. The API itself: the guide https://docs.intelligence.cloud/api and the API reference https://docs.intelligence.cloud/reference, built from https://docs.intelligence.cloud/openapi.yaml.
 
@@ -43,7 +43,7 @@ repository:
 ```bash
 unzip php.zip -d vendor-src
 composer config repositories.intelligence-cloud path vendor-src/php
-composer require intelligence-cloud/sdk:0.5.0
+composer require intelligence-cloud/sdk:0.5.1
 ```
 
 Required extensions: `json`, plus what Guzzle needs (`curl` recommended).
@@ -51,8 +51,8 @@ Required extensions: `json`, plus what Guzzle needs (`curl` recommended).
 ## Credentials
 
 **Customer and user management uses an API key.** A key belongs to one user and acts with that
-user's permissions; the account layer needs a full-access key of a reseller admin. To get a key, email
-support@tresic.cloud. **Conversation data uses the frontline user's own key:** a frontline user creates it
+user's permissions; the account layer needs a full-access key of a reseller admin. Create it on
+the web app's API Keys page, signed in as that admin. **Conversation data uses the frontline user's own key:** a frontline user creates it
 on the API Keys page of the web app, and it acts exactly as that user does, conversation data included. The key goes on every request as `Authorization: Bearer <key>`: there is no
 sign-in, no token to keep and nothing to renew.
 
@@ -96,8 +96,8 @@ checks the role once and throws `FrontlineRequiredError` instead of returning em
 throws it for a user login.
 
 Keep keys and passwords in a secrets manager, never in source code, a repository, a ticket, chat or
-email. Use one key per system. If a key may have been exposed, email support@tresic.cloud at once and it
-is revoked. Report security vulnerabilities to security@tresic.cloud.
+email. Use one key per system. If a key may have been exposed, revoke it on the API Keys page at
+once and create a new one. Report security vulnerabilities to security@tresic.cloud.
 
 ```php
 use IntelligenceCloud\Client;
@@ -175,7 +175,8 @@ A customer is one company with one or more **teams** (each a location in the API
   (medium, below -20 and its phrases) and Low Sentiment (low, below -40).
 - Management has its own connector, which captures the managers' own lines, and the Insights Hub
   Weekly Reports group for the company-wide reports. It has no alerts.
-- A **Base User** has After Call on their own line at one team. A **Base Manager** has all three
+- A **Base User** has After Call on their own line at one team, and First Alert for the alerts assigned to
+  them: they are in no alert group, so they see no others. A **Base Manager** has all three
   products, their own line at Management, every Base User line of the teams they run, and those
   teams' groups.
 
@@ -266,7 +267,7 @@ $admin->accounts->activateAlerts($customer);   // every team; a team with no man
 | `addTeam($customer, $team, $connector, alerts: null, reactivate: false)` | A further team with its connector, groups, alerts (copying the first team's phrases and levels unless `alerts` sets them) and Insights Hub | `Team` |
 | `setAlerts($customer, $alerts, team: null)` | Phrases and sentiment levels on one team or all; `null` keeps what is there; alerts keep their on or off state | rule ids changed |
 | `setConnector($customer, $connector, team: null)` | Attaches a phone system to the named team, or the first team and Management; refuses where an active one exists | `list<Team>` |
-| `addBaseUser($customer, $person, $team, $line, invite: true)` | After Call, their line on the team's connector, First Alert and Insights Hub lists and the team's managers | `Member` |
+| `addBaseUser($customer, $person, $team, $line, invite: true)` | After Call, First Alert for the alerts assigned to them, their line on the team's connector, First Alert and Insights Hub lists and the team's managers | `Member` |
 | `addBaseManager($customer, $person, $teams, line: null, companyReports: false, invite: true)` | All three products on each team and Management, own line at Management, the teams' lines and groups; `companyReports: true` adds the company-wide reports group | `Member` |
 | `addIntegrationUser($customer, $person, invite: true)` | A data-reading user across every team: password sign-in, tagged `department: "integration"`, every line | `Member` |
 | `changeLicense($customer, $userId, $to, teams: null, line: null)` | `"base_manager"` or `"base_user"`, moving their own line between the team and Management | `Member` |
@@ -329,7 +330,7 @@ $board   = $me->conversations->teamView($myTeam);       // for a manager: counts
 | `recordingLink($callId)` | A `RecordingLink` that expires; the SDK never downloads the audio | |
 | `callerHistory($number, limit: 10)` | Recent briefs for one caller (last 31 days) | `limit` at most 50 |
 | `openTasks(due:, team:)` | Open tasks with the id of the call each came from | up to 200 |
-| `alerts(since:, until:, team:, limit: 50)` | `list<AlertBrief>` on this person's teams. `status:` throws `InvalidRequestError` and `holder` is `null`: the API has no alert status or holder yet | as `calls` |
+| `alerts(since:, until:, team:, limit: 50)` | `list<AlertBrief>` on this person's teams. `status:` throws `InvalidRequestError` and `holder` is `null`: filter by status or assignee with `$ic->alerts->listAlerts(['status' => ..., 'assignee' => ...])` | as `calls` |
 | `alert($alertId)` | One alert with its call brief | |
 | `teamView($team, day:, since:, until:)` | Counts, alerts, open tasks and briefs for one team | as `calls` |
 | `topics(since:, until:, team:)` | Topic volumes and rising topics (default last 7 days) | needs Insights Hub access |
@@ -392,9 +393,9 @@ file. Fetch it with **no** Authorization header; Range requests work. It is vali
 so ask for a fresh one when you need it. Anyone holding it can download the audio: treat it as a
 secret and never log it.
 
-### Calls and alerts as they happen
+### Calls as they happen
 
-New calls arrive on the After Call webhook and alerts arrive on the First Alert webhook as they fire
+New calls arrive on the After Call webhook as they are processed
 (see [Webhooks](#webhooks)). Don't poll the API for new data: read it when a person asks for
 something or when a webhook tells you to fetch details, and run scheduled jobs (exports, digests)
 at most once a day over a bounded date window.
@@ -552,9 +553,8 @@ Quote `$e->requestId` when you contact support.
 
 ## Webhooks
 
-Webhooks are how your integration hears about new calls and alerts: the After Call webhook for every
-call, the First Alert webhook for each alert as it fires. Subscribe to them; don't poll the API for
-new data.
+The After Call webhook is how your integration hears about new calls: it sends one event for every call.
+Subscribe to it; don't poll the API for new data. **The First Alert webhook receives test requests only.** The alerts that fire are not sent to it, so do not build paging or escalation on it: people learn of an alert in the app and by email.
 
 ### Configure (admin)
 
@@ -578,7 +578,7 @@ $admin->webhooks->deleteWebhook($webhookId);                          // its sec
 | Method | Route | Notes |
 |---|---|---|
 | `listLocationWebhooks($locationId)` | `GET /locations/{id}/webhooks` | The location's webhooks |
-| `createLocationWebhook($locationId, $body)` | `POST /locations/{id}/webhooks` | `url` (HTTPS), `events`, `enabled` (default true), `receiver_drops_duplicates` (default false). The reply carries `signing_secret`, the only time it comes back without a view. 409 `ConflictError` when the location already has a webhook for that event; `first_alert_triggered` is refused (422 `EVENT_NOT_SUPPORTED`) for now |
+| `createLocationWebhook($locationId, $body)` | `POST /locations/{id}/webhooks` | `url` (HTTPS), `events`, `enabled` (default true), `receiver_drops_duplicates` (default false). The reply carries `signing_secret`, the only time it comes back without a view. 409 `ConflictError` when the location already has a webhook for that event; `first_alert_triggered` is refused (422 `EVENT_NOT_SUPPORTED`) |
 | `getWebhook($webhookId)` | `GET /webhooks/{id}` | `id`, `owner`, `url`, `events`, `enabled`, `receiver_drops_duplicates`, `signing_secret_last4`, `created_at`, `updated_at` |
 | `updateWebhook($webhookId, $body)` | `PATCH /webhooks/{id}` | Any of the four fields |
 | `deleteWebhook($webhookId)` | `DELETE /webhooks/{id}` | Returns null |
@@ -592,9 +592,7 @@ $admin->webhooks->deleteWebhook($webhookId);                          // its sec
 
 Every route needs the `calls:write` scope: a key with it, or a reseller admin, customer admin or location
 admin login (location admins for their own locations). Frontline and reseller support logins get 403. A
-webhook outside your login's reach, or one that does not exist, is a `NotFoundError`. These routes are
-rolling out: until they are available on your platform they answer 404, and the After Call methods below
-keep working.
+webhook outside your login's reach, or one that does not exist, is a `NotFoundError`.
 
 `createLocationWebhook`, `testWebhook` and `resendWebhookDelivery` are never repeated after a 5xx or a lost
 answer (reads, updates and deletes are, as described under [Retries](#retries)); read the webhook or the
@@ -620,7 +618,7 @@ the SDK removes the methods in its next major version. The first call in a proce
 | `testAfterCallWebhook($locationId)` | `testWebhook($webhookId)` |
 
 The First Alert webhook is set in the location's First Alert configuration, keeping the monitored
-numbers (read-merge-write):
+numbers (read-merge-write). It receives test requests only, which are not signed:
 
 ```php
 $admin->intelligence->setFirstAlertWebhook($locationId, 'https://hooks.example.com/ic/alerts/' . getenv('IC_ALERT_WEBHOOK_TOKEN') . '');
@@ -629,7 +627,7 @@ $result = $admin->intelligence->testFirstAlertWebhook($locationId);  // WebhookT
 
 ### Verify
 
-Once signing is on for your platform, every After Call request (test sends included) carries three
+Every After Call request (test sends included) carries three
 [Standard Webhooks](https://www.standardwebhooks.com/) headers:
 
 | Header | Value |
@@ -638,10 +636,8 @@ Once signing is on for your platform, every After Call request (test sends inclu
 | `webhook-timestamp` | When this attempt was signed, in Unix seconds |
 | `webhook-signature` | `v1,<base64 signature>`; two of them, space-separated, for 24 hours after a new secret is created |
 
-The body is unchanged. `Webhooks::verify` checks a request with no network call and returns its
-`webhook-id`. Requests that arrive before signing is on carry no headers and would be refused
-(`missing_headers`): start verifying once a `testWebhook` send arrives with the headers, and from then on
-refuse every request that fails.
+`Webhooks::verify` checks a request with no network call and returns its
+`webhook-id`. Refuse every request that fails.
 
 ```php
 use IntelligenceCloud\Exception\WebhookSignatureError;
@@ -680,13 +676,13 @@ your receiver drops repeats: the platform then also repeats a request whose answ
 
 - **HTTPS, with a long, unguessable path token** from the environment (`IC_WEBHOOK_TOKEN`, at least 32
   characters, one per location; make one with `php -r "echo bin2hex(random_bytes(32));"`), compared in
-  constant time (`hash_equals`). Until signing is on for your platform the URL is the only secret, and it
-  stays a second check after: keep it out of logs and redact the path in your web server, proxy, load
+  constant time (`hash_equals`). The path is a second
+  check beside the signature: keep it out of logs and redact the path in your web server, proxy, load
   balancer and APM. The path is `/ic/after-call/{token}` for the After Call webhook and
   `/ic/alerts/{token}` for First Alert.
 - **Answer 2xx within 2 seconds**, then process asynchronously. Redirects count as failures and are never
   followed. A failed delivery is retried on 408, 425, 429, 5xx and network failures, not on another 4xx.
-  It is tried 3 times until the platform's delivery log is on; then retries run for at least 24 hours and
+  Retries run for at least 24 hours and
   `listWebhookDeliveries` shows each attempt.
 - **Answer 2xx to event types you don't handle** (`parseAfterCallEvent` returns an `UnknownEvent`).
   Answer 400 only for a body that isn't a JSON object or is a malformed After Call event, 413 for one over
@@ -797,8 +793,8 @@ Laravel (`examples/laravel/AfterCallWebhookController.php`) follows the same ord
 
 ### Receive First Alert
 
-The First Alert webhook posts the alert that fired: the alert id, the rule, the location, the call and the
-time. **The First Alert payload is not final yet.** `Webhooks::parseFirstAlertEvent` (also
+**The First Alert webhook receives test requests only.** The alerts that fire are not sent to it, so do not build paging or escalation on it: people learn of an alert in the app and by email. The SDK has a parser
+for the event, and its payload is not yet fixed: rely on the alert id only. `Webhooks::parseFirstAlertEvent` (also
 `Conversations::parseFirstAlertEvent`) returns a `FirstAlertEvent`: `alertId` (letters, digits, `-` and `_`,
 at most 128 characters, kept as sent, under `alert_id`, else `alert.id`, else `id`; the first present
 decides, and anything else, including a top-level `alert_id` that is not a string, is refused with
@@ -825,11 +821,11 @@ if ($alert !== null) {
 }
 ```
 
-If your receiver was unavailable, read the window you missed once and skip alerts you have already handled.
-Alerts are dated by their call, so start the window 30 minutes before the receiver went down:
+To read the alerts of a period, skip the ones you have already handled. Alerts are dated by their call, so
+start the window 30 minutes early:
 
 ```php
-foreach ($user->intelligence->iterAlerts(dateFrom: $wentDown->modify('-30 minutes'), dateTo: $cameBack) as $alert) {
+foreach ($user->intelligence->iterAlerts(dateFrom: $start->modify('-30 minutes'), dateTo: $end) as $alert) {
     if (!isset($handled[$alert['id']])) {            // your own store of handled alert ids
         handleAlert($alert['id']);
         $handled[$alert['id']] = true;
@@ -842,8 +838,8 @@ foreach ($user->intelligence->iterAlerts(dateFrom: $wentDown->modify('-30 minute
 `IntelligenceCloud\Testing\FakeApi` is a supported fake API: run your code and your CI with no account and
 no network. It ships with the SDK (`src/Testing`, autoloaded) and needs no development dependency to load;
 the example below uses PHPUnit only because it is a test. `$api->client(role: 'admin' | 'user')` returns a
-real `Client` wired to the fake. The webhook, signing secret and delivery routes of 0.5.0 are not served
-yet (501 `NOT_IMPLEMENTED`); `Webhooks::verify` needs no fake.
+real `Client` wired to the fake. The webhook, signing secret, delivery, alert status and alert assignment routes
+are not served (501 `NOT_IMPLEMENTED`); `Webhooks::verify` needs no fake.
 
 ```php
 use IntelligenceCloud\Accounts\PersonSpec;
@@ -1001,7 +997,7 @@ The published limits are **5 requests a second per user, bursts of 20, and 50,00
 | `createCustomer` (first run, one team) | 34 | 34 |
 | `addTeam` (the 2nd team; the 10th team) | n/a | 23; 23 |
 | `createCustomer`, re-run | 18 | 18 |
-| `addBaseUser` (customer passed as a company id) | 36 | 90 |
+| `addBaseUser` (customer passed as a company id) | 37 | 91 |
 | `addBaseManager` (on every team) | 32 | 158 |
 | `activateAlerts` (customer passed as an object; as a company id), rules off before the call | 15; 21 | 105; 120 |
 | `setAlerts` (both phrase alerts, Customer object) | 8 | 62 |
@@ -1010,9 +1006,18 @@ The published limits are **5 requests a second per user, bursts of 20, and 50,00
 | `calls` (one page) | 2 | 2 |
 | `brief` | 3 | 3 |
 
-A helper given a company id reads the whole layout first (for a 1-team customer 9 requests: the company, its locations, and each location's groups, rules and connectors, plus the domains); given a `Customer` object it reads only the location list it checks the object against (1 request), plus the groups and rules of each team whose ids it uses (2 per team), so passing the object saves 8 requests on a 1-team customer and 35 on a 10-team one for `syncLines` and `licenseReport`. **Worked total:** setting up a ten-team customer end to end with a `Customer` object (create, nine `addTeam`, both phrase alerts, one manager per team, three Base Users per team, activate) takes **2,497 requests**, about **8.3 minutes** at 5 requests a second (`tests/Unit/RequestCountsTest.php` pins it).
+A helper given a company id reads the whole layout first (for a 1-team customer 9 requests: the company, its locations, and each location's groups, rules and connectors, plus the domains); given a `Customer` object it reads only the location list it checks the object against (1 request), plus the groups and rules of each team whose ids it uses (2 per team), so passing the object saves 8 requests on a 1-team customer and 35 on a 10-team one for `syncLines` and `licenseReport`. **Worked total:** setting up a ten-team customer end to end with a `Customer` object (create, nine `addTeam`, both phrase alerts, one manager per team, three Base Users per team, activate) takes **2,527 requests**, about **8.4 minutes** at 5 requests a second (`tests/Unit/RequestCountsTest.php` pins it).
 
 The counts assume a freshly seeded customer with two Base Users per team and one manager, alert rules off before `activateAlerts`, a connector that settles at its first check, and the customer passed as an object to `addTeam`. **Each further 10 seconds a new connector takes to settle adds one request per connector** (one status check). At 5 a second a 10-team `addBaseManager` takes about 30 seconds; the client's retries absorb short 429 bursts.
+
+## Moving from 0.5.0
+
+- `addBaseUser`, `moveUser` and `changeLicense` to `"base_user"` also turn on First Alert, so the person sees
+  the alerts assigned to them. They join no alert group. Base Users set up earlier stay as they are and still
+  count as Base Users; to turn First Alert on for one of them, call
+  `$ic->products->enableUserProduct($locationId, $userId, 'first-alert-copilot')`.
+- Someone with After Call and First Alert on, in no alert group, now reads back as `base_user`. 0.5.0 listed
+  them as `other`.
 
 ## Moving from 0.4
 
@@ -1071,10 +1076,10 @@ filters as an array.
 
 | Namespace | Methods |
 |---|---|
-| `$ic->resellers` | `getResellerBranding`, `updateResellerBranding`, `getResellerSmtpSettings`, `saveResellerSmtpSettings`, `deleteResellerSmtpSettings` |
+| `$ic->resellers` | `getReseller`, `getResellerBranding`, `updateResellerBranding`, `getResellerSmtpSettings`, `saveResellerSmtpSettings`, `deleteResellerSmtpSettings` |
 | `$ic->companies` | `listCompanies` / `iterCompanies`, `createCompany`, `getCompaniesMfaSummary`, `getCompany`, `updateCompany`, `deactivateCompany`, `reactivateCompany`, `getCompanyBranding`, `updateCompanyBranding`; helpers `addProducts`, `removeProducts`, `findCompanies`, `findCompany` |
 | `$ic->sso` | `listCompanyDomains`, `claimCompanyDomain`, `removeCompanyDomain`, `listDomainVerifications`, `verifyDomain`, `getIdentityProvider`, `connectIdentityProvider`, `disconnectIdentityProvider`, `testIdentityProvider` |
-| `$ic->products` | `listProducts`, `listCompanyProducts`, `listUserProducts`, `enableUserProduct`, `disableUserProduct` |
+| `$ic->products` | `listProducts`, `listCompanyProducts`, `listUserProducts`, `enableUserProduct`, `disableUserProduct`, `enableCompanyUserProduct`, `disableCompanyUserProduct` |
 | `$ic->locations` | `listVerticals`, `listCompanyLocations` / `iterCompanyLocations`, `createLocation`, `getLocation`, `updateLocation`, `deactivateLocation`, `reactivateLocation`; helpers `addProducts`, `removeProducts`, `findLocation` |
 | `$ic->groups` | `listUserGroups` / `iterUserGroups`, `createUserGroup`, `getUserGroup`, `updateUserGroup`, `deleteUserGroup`, `getUserGroupMembership`, `setUserGroupMembership`; helpers `addMembers`, `removeMembers`, `addUserToGroups`, `removeUserFromGroups`, `userGroupIds`, `findGroup` |
 | `$ic->connectors` | `listConnectorTypes`, `testConnector`, `listLocationConnectors` / `iterLocationConnectors`, `createConnector`, `getConnector`, `updateConnector`, `deactivateConnector`, `reactivateConnector`, `listCompanyConnectors` / `iterCompanyConnectors`; helpers `waitForStatus`, `findConnector` |
@@ -1084,7 +1089,7 @@ filters as an array.
 | `$ic->afterCallSettings` | `getUserAfterCallSettings`, `updateUserAfterCallSettings` |
 | `$ic->account` | `getMe`, `listVisibleLocations` / `iterVisibleLocations` |
 | `$ic->calls` | `listCalls` / `iterCalls`, `getCall`, `getCallTranscript` |
-| `$ic->alerts` | `listAlerts` / `iterAlerts`, `getAlertsDashboard` |
+| `$ic->alerts` | `listAlerts` / `iterAlerts`, `getAlertsDashboard`, `listAlertHolders`, `assignAlert`, `listAlertAssignees` / `iterAlertAssignees`, `changeAlertStatus`, `listAlertStatusChanges` / `iterAlertStatusChanges`, `getAlertStatusChange`, `listAlertActivity` / `iterAlertActivity` |
 | `$ic->tasks` | `listTasks` / `iterTasks` |
 | `$ic->insights` | `getInsightsDashboard`, `listTopicCalls` / `iterTopicCalls` |
 | `$ic->webhooks` | `listLocationWebhooks`, `createLocationWebhook`, `getWebhook`, `updateWebhook`, `deleteWebhook`, `listWebhookSigningSecrets`, `createWebhookSigningSecret`, `getWebhookSigningSecret`, `testWebhook`, `listWebhookDeliveries` / `iterWebhookDeliveries`, `getWebhookDelivery`, `resendWebhookDelivery`; deprecated `getAfterCallWebhook`, `saveAfterCallWebhook`, `testAfterCallWebhook` |

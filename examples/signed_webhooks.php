@@ -12,7 +12,6 @@
  *
  * The secret is printed by its last 4 characters only. Put the whole value straight into your secret
  * store (here: written to the file named by IC_SECRET_FILE, mode 0600), never into logs or tickets.
- * The webhook routes are rolling out: until they are available on your platform they answer 404.
  */
 
 declare(strict_types=1);

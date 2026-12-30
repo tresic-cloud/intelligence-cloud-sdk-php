@@ -10,7 +10,7 @@ final class AlertBrief implements \Stringable
     /**
      * @param list<string> $alerts the alert (rule) names that fired
      * @param list<string> $topics
-     * @param string|null $holder who holds the alert; the API does not publish it yet
+     * @param string|null $holder not filled in by this helper: always null
      * @param CallBrief|null $call set by alert()
      * @param string|null $link the alert's page in the app (an id-only address)
      */

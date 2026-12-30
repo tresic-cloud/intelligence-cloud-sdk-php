@@ -12,9 +12,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Webhooks::verify (Standard Webhooks, IDB-3485). The vectors are the example in the Standard Webhooks
- * specification ("Signature scheme") and the cases of the platform's own signing library
- * (intelligence-cloud backend/internal/shared/whsign, whsign_test.go and whsign_review_test.go), so the
+ * Webhooks::verify (Standard Webhooks). The vectors are the example in the Standard Webhooks
+ * specification ("Signature scheme") and the cases of the platform's own signing library, so the
  * SDK accepts exactly what the platform signs and refuses what it refuses.
  */
 final class WebhookVerifyTest extends TestCase

@@ -14,8 +14,8 @@ use IntelligenceCloud\Page;
 use IntelligenceCloud\Tests\Unit\Support\TestCase;
 
 /**
- * The webhook, signing secret, test send and delivery routes of IDB-2901 (backend PR #1578, PR 3b),
- * on `$ic->webhooks` (IDB-3485), and the deprecation of the After Call automation methods.
+ * The webhook, signing secret, test send and delivery routes
+ * on `$ic->webhooks`, and the deprecation of the After Call automation methods.
  */
 final class OutboundWebhooksApiTest extends TestCase
 {
@@ -582,7 +582,7 @@ final class OutboundWebhooksApiTest extends TestCase
     }
 
     /**
-     * The published spec (docs IDB-3483): reseller admins, customer admins and location admins for their
+     * The published spec (the docs site's openapi.yaml): reseller admins, customer admins and location admins for their
      * own locations may use every webhook route; frontline and reseller support logins get 403. The
      * operation table and the generated method docblocks carry the published summaries.
      */

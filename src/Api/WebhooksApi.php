@@ -13,7 +13,7 @@ use IntelligenceCloud\Internal\Ids;
 /**
  * Webhooks operations. Method names are the spec's operationIds.
  *
- * Webhooks (IDB-2901): `listLocationWebhooks`, `createLocationWebhook`, `getWebhook`, `updateWebhook`,
+ * Webhooks: `listLocationWebhooks`, `createLocationWebhook`, `getWebhook`, `updateWebhook`,
  * `deleteWebhook`; their signing secrets `listWebhookSigningSecrets`, `createWebhookSigningSecret`,
  * `getWebhookSigningSecret`; `testWebhook`; and the delivery log `listWebhookDeliveries` /
  * `iterWebhookDeliveries`, `getWebhookDelivery`, `resendWebhookDelivery`. Receivers check each

@@ -170,7 +170,7 @@ final class Webhooks
 
     /**
      * A whole number of seconds that fits in 64 bits, or null. Digits only, as the platform's signer
-     * checks (whsign.Verify): a leading sign is refused, since no sender writes one.
+     * checks: a leading sign is refused, since no sender writes one.
      */
     private static function unixSeconds(string $raw): ?int
     {

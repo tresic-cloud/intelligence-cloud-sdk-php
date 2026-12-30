@@ -29,7 +29,7 @@ final class RequestCountsTest extends TestCase
         'add_team (2nd team)' => [null, 23],
         'add_team (10th team)' => [null, 23],
         'create_customer, re-run' => [18, 18],
-        'add_base_user' => [36, 90],
+        'add_base_user' => [37, 91],
         'add_base_manager (every team)' => [32, 158],
         'activate_alerts (Customer)' => [15, 105],
         'set_alerts (both phrase alerts, Customer)' => [8, 62],
@@ -144,7 +144,7 @@ final class RequestCountsTest extends TestCase
 
     public function testTenTeamSetupTotal(): void
     {
-        self::assertSame(2497, $this->tenTeamSetup()); // about 8.3 minutes at the published 5 requests a second
+        self::assertSame(2527, $this->tenTeamSetup()); // about 8.4 minutes at the published 5 requests a second
     }
 
     /** @return array<string,array{0:int,1:int}> */

@@ -15,6 +15,47 @@ namespace IntelligenceCloud\Testing;
 final class BodyRules
 {
     public const OPERATIONS = [
+        'assignAlert' => [
+            'required' => ['assignee_user_id', 'expected_assignee_user_id'],
+            'fields' => [
+                'assignee_user_id' => [
+                    'type' => ['string', 'null'],
+                    'format' => 'uuid',
+                ],
+                'expected_assignee_user_id' => [
+                    'type' => ['string', 'null'],
+                    'format' => 'uuid',
+                ],
+            ],
+        ],
+        'changeAlertStatus' => [
+            'required' => ['status', 'expected_status', 'expected_assignee_user_id'],
+            'fields' => [
+                'status' => [
+                    'type' => 'string',
+                    'enum' => ['new', 'in_progress', 'escalated', 'resolved', 'dismissed'],
+                ],
+                'expected_status' => [
+                    'type' => 'string',
+                    'enum' => ['new', 'in_progress', 'escalated', 'resolved', 'dismissed'],
+                ],
+                'expected_assignee_user_id' => [
+                    'type' => ['string', 'null'],
+                    'format' => 'uuid',
+                ],
+                'assignee_user_id' => [
+                    'type' => 'string',
+                    'format' => 'uuid',
+                ],
+                'reason' => [
+                    'type' => 'string',
+                    'enum' => ['false_positive', 'duplicate_alert', 'not_relevant', 'other'],
+                ],
+                'note' => [
+                    'type' => 'string',
+                ],
+            ],
+        ],
         'login' => [
             'required' => ['email', 'password'],
             'fields' => [
@@ -614,6 +655,9 @@ final class BodyRules
                         'type' => 'string',
                         'format' => 'uuid',
                     ],
+                ],
+                'open_task_handoffs' => [
+                    'type' => 'array',
                 ],
             ],
         ],
